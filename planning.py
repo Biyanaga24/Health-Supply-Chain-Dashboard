@@ -7243,11 +7243,26 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
     # Progress Update Data: pick a material, see its open action points as cards
     # ------------------------------------------------------------------
     st.markdown("### Progress Update Data")
-    materials = sorted({_clean(m) for m in df["Material"] if _clean(m)})
-    _choice = st.selectbox("Material Description", ["Select Material"] + materials, index=0, key="apr_pick")
+    def _body_list(v):
+        """A cell can hold several responsible bodies separated by commas."""
+        return [b.strip() for b in _clean(v).split(",") if b.strip()]
+
+    _all_bodies = "All Responsible Bodies"
+    _body_opts = sorted({b for v in df["Responsible Body"] for b in _body_list(v)})
+    pc1, pc2 = st.columns(2)
+    with pc1:
+        _body_choice = st.selectbox("Responsible Body", [_all_bodies] + _body_opts, index=0, key="apr_pick_body")
+    # The Material list only offers materials that have an open action point for the chosen body
+    bdf = (df if _body_choice == _all_bodies
+           else df[df["Responsible Body"].map(lambda v: _body_choice in _body_list(v))])
+    materials = sorted({_clean(m) for m in bdf["Material"] if _clean(m)})
+    if st.session_state.get("apr_pick") not in (["Select Material"] + materials):
+        st.session_state["apr_pick"] = "Select Material"   # body changed: drop a material that no longer applies
+    with pc2:
+        _choice = st.selectbox("Material Description", ["Select Material"] + materials, index=0, key="apr_pick")
     material = None if _choice == "Select Material" else _choice
-    mdf = (df[df["Material"].map(_clean) == material].reset_index(drop=True)
-           if material else df.iloc[0:0])
+    mdf = (bdf[bdf["Material"].map(_clean) == material].reset_index(drop=True)
+           if material else bdf.iloc[0:0])
     multi = len(mdf) > 1
 
     def _current_mos(mat):
