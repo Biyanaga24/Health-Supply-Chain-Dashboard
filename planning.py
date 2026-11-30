@@ -7336,8 +7336,13 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
             # Responsible Body: starts with the current one; choose one or several. Saving replaces the former.
             _cur_bodies = _body_list(saved_b)
             _body_options = sorted(set(_body_universe) | set(_cur_bodies))
-            corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_cur_bodies,
-                                           key=f"apr_body_{rid}", placeholder="Select one or more")
+            try:   # newer Streamlit: a body that is not in the list can be typed in
+                corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_cur_bodies,
+                                               key=f"apr_body_{rid}", placeholder="Select or type one or more",
+                                               accept_new_options=True)
+            except TypeError:
+                corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_cur_bodies,
+                                               key=f"apr_body_{rid}", placeholder="Select one or more")
             corr_body = ", ".join(corr_body_sel)
             _body_changed = set(corr_body_sel) != set(_cur_bodies)
 
