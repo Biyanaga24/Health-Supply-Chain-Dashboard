@@ -6861,41 +6861,48 @@ def build_ap_review_full_xlsx(view, program_title="All Programs"):
 
 
 def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subtitle=""):
-    """AP Progress Review as a Times New Roman Excel table (bytes). Same columns, labels and
-    order as the PowerPoint export (_PPT_AP_REVIEW_COLS), with the same title as the on-screen table."""
+    """AP Progress Review as a print-ready Excel sheet (bytes). Same columns, labels and order as the
+    PowerPoint export (_PPT_AP_REVIEW_COLS): merged title row, header row, then the data, all with
+    thin borders and Times New Roman 12. Set up for A4 landscape, one page wide, header rows repeated."""
     import io
     from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
-    from openpyxl.worksheet.table import Table, TableStyleInfo
+    from openpyxl.worksheet.page import PageMargins
 
     FN = _FOLLOWUP_XLSX_FONT
+    SIZE = 12
     spec = [(k, lbl, w) for k, lbl, w in (col_spec or _PPT_AP_REVIEW_COLS) if k in view.columns]
     keys = [k for k, _, _ in spec]
-    center = {"NMOS", "Current NMOS", "Current PMOS", "Current TMOS", "Purchase Order", "Order Quantity", "Due Date"}
+    n_cols = max(len(spec), 1)
+    side = Side(style="thin", color="000000")
+    box = Border(left=side, right=side, top=side, bottom=side)
+
     wb = Workbook()
     ws = wb.active
     ws.title = "AP Progress Review"
-    n_cols = max(len(spec), 1)
+
+    # Row 1: merged title
     ws["A1"] = program_title
-    ws["A1"].font = Font(name=FN, size=16, bold=True, color="FFFFFF")
-    ws["A1"].fill = PatternFill("solid", fgColor="1A5276")
+    for j in range(1, n_cols + 1):
+        c = ws.cell(row=1, column=j)
+        c.fill = PatternFill("solid", fgColor="1A5276")
+        c.border = box
+    ws["A1"].font = Font(name=FN, size=SIZE, bold=True, color="FFFFFF")
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
-    ws.row_dimensions[1].height = 30
-    if subtitle:
-        ws["A2"] = subtitle
-        ws["A2"].font = Font(name=FN, size=11, italic=True, color="5D6D7E")
-        ws["A2"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=n_cols)
+    ws.row_dimensions[1].height = 24
 
-    hdr_row = 4
+    # Row 2: column headers
+    hdr_row = 2
     for j, (k, lbl, w) in enumerate(spec, start=1):
         cell = ws.cell(row=hdr_row, column=j, value=lbl)
-        cell.font = Font(name=FN, size=12, bold=True, color="FFFFFF")
+        cell.font = Font(name=FN, size=SIZE, bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1A5276")
         cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        cell.border = box
 
+    # Row 3+: data
     for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
         for j, k in enumerate(keys, start=1):
             v = r[k]
@@ -6908,24 +6915,42 @@ def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subt
                 except (TypeError, ValueError):
                     pass
             cell = ws.cell(row=i, column=j, value=v)
-            cell.font = Font(name=FN, size=11)
+            cell.font = Font(name=FN, size=SIZE)
             cell.alignment = Alignment(vertical="top", wrap_text=True, horizontal="left")
+            cell.border = box
             if k == "Due Date" and v is not None:
                 cell.number_format = "dd-mmm-yyyy"
             if k == "NMOS" and isinstance(v, float):
                 cell.number_format = "0.00"
 
     last = hdr_row + max(len(view), 1)
-    tbl = Table(displayName="APProgressReview", ref=f"A{hdr_row}:{get_column_letter(len(spec))}{last}")
-    tbl.tableStyleInfo = TableStyleInfo(name="TableStyleLight1", showRowStripes=True)
-    ws.add_table(tbl)
+    widths = [max(12, round(w * 17)) for _, _, w in spec]
+    for j, wd in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(j)].width = wd
+    # Explicit row heights so wrapped text is never cut off when printed (Excel does not always auto-fit)
+    for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
+        lines = 1
+        for k, wd in zip(keys, widths):
+            txt = "" if pd.isna(r[k]) else str(r[k])
+            per_line = max(4, int(wd * 1.1))
+            lines = max(lines, sum(max(1, -(-len(part) // per_line)) for part in txt.split("\n")))
+        ws.row_dimensions[i].height = min(409, lines * 15.5 + 4)
+    ws.row_dimensions[hdr_row].height = 34
     ws.freeze_panes = ws.cell(row=hdr_row + 1, column=1)
-    for j, (k, lbl, w) in enumerate(spec, start=1):
-        ws.column_dimensions[get_column_letter(j)].width = max(11, round(w * 15))
+
+    # Print setup: A4 landscape, one page wide, title + header repeated on every page
+    ws.print_area = f"A1:{get_column_letter(n_cols)}{last}"
+    ws.print_title_rows = f"1:{hdr_row}"
     ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
     ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins = PageMargins(left=0.4, right=0.4, top=0.5, bottom=0.6, header=0.25, footer=0.3)
+    ws.print_options.horizontalCentered = True
+    ws.oddFooter.center.text = "Page &P of &N"
+    ws.oddFooter.center.font = f"{FN},Regular"
+    ws.oddFooter.center.size = 10
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -7474,10 +7499,7 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
                 data=build_ap_review_xlsx(
                     view,
                     f"{_xl_prog} {_xl_period}  Action Plan Progress Review".replace("  ", " ").strip()
-                    if _xl_period else f"{_xl_prog} Action Plan Progress Review",
-                    subtitle="; ".join(f"{lbl}: {', '.join(vals)}" for lbl, vals in
-                                       (("Program", prog_f), ("Material", mat_f), ("Status", stat_f),
-                                        ("Responsible Body", body_f)) if vals)),
+                    if _xl_period else f"{_xl_prog} Action Plan Progress Review"),
                 file_name=f"ap_progress_review_ppt_layout_{program_name}_{_stamp}.xlsx".replace(" ", "_"),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 width="stretch", key="dl_apr_xlsx_ppt")
