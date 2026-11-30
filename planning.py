@@ -7252,14 +7252,6 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
         """A cell can hold several responsible bodies separated by commas."""
         return [b.strip() for b in _clean(v).split(",") if b.strip()]
 
-    _body_universe = {b for v in df["Responsible Body"] for b in _body_list(v)}
-    try:
-        # load_expert_plan_records returns a list of dicts: collect every body used in any record
-        for _rec in (load_expert_plan_records() or []):
-            _body_universe |= set(_body_list(_rec.get("Responsible Body")))
-    except Exception:
-        pass
-
     materials = sorted({_clean(m) for m in df["Material"] if _clean(m)})
     _choice = st.selectbox("Material Description", ["Select Material"] + materials, index=0, key="apr_pick")
     material = None if _choice == "Select Material" else _choice
@@ -7326,25 +7318,32 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
             f1, f2 = st.columns(2)
             justification = f1.text_area("Justification", value=saved_j, key=f"apr_just_{rid}", height=110)
             corrective = f2.text_area("Corrective Action", value=saved_c, key=f"apr_corr_{rid}", height=110)
-            # Second row: Corrective Action Due Date | Responsible Body
-            f3, f4 = st.columns(2)
+            # Second row: Corrective Action Due Date | Responsible Body | custom Responsible Body
+            f3, f4, f5 = st.columns([1, 1.3, 1.3])
             _today_d = datetime.now().date()
             # No back planning (a previously saved older date stays selectable so the widget doesn't crash)
             _corr_min = min(_today_d, saved_d) if saved_d else _today_d
             corr_due = f3.date_input("Corrective Action Due Date", value=saved_d, min_value=_corr_min,
                                      key=f"apr_due_{rid}")
-            # Responsible Body: starts with the current one; choose one or several. Saving replaces the former.
+            # Responsible Body, same as the Expert page: pick from the standard list and/or add custom ones.
+            # Starts with the current body; saving replaces the former one.
+            _std_bodies = [b for b in RESPONSIBLE_BODIES if b != "Other"]
             _cur_bodies = _body_list(saved_b)
-            _body_options = sorted(set(_body_universe) | set(_cur_bodies))
-            try:   # newer Streamlit: a body that is not in the list can be typed in
-                corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_cur_bodies,
-                                               key=f"apr_body_{rid}", placeholder="Select or type one or more",
-                                               accept_new_options=True)
-            except TypeError:
-                corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_cur_bodies,
-                                               key=f"apr_body_{rid}", placeholder="Select one or more")
-            corr_body = ", ".join(corr_body_sel)
-            _body_changed = set(corr_body_sel) != set(_cur_bodies)
+            corr_body_sel = f4.multiselect(
+                "Responsible Body", _std_bodies,
+                default=[b for b in _cur_bodies if b in _std_bodies],
+                key=f"apr_body_{rid}", placeholder="Select one or more")
+            custom_body = f5.text_input(
+                "Custom Responsible Body",
+                value=", ".join(b for b in _cur_bodies if b not in _std_bodies),
+                key=f"apr_custom_body_{rid}",
+                placeholder="Add custom responsible body (comma-separated)")
+            _final_bodies = []
+            for b in list(corr_body_sel or []) + [x.strip() for x in (custom_body or "").split(",")]:
+                if b and b not in _final_bodies:
+                    _final_bodies.append(b)
+            corr_body = ", ".join(_final_bodies)
+            _body_changed = set(_final_bodies) != set(_cur_bodies)
 
             # Green "Saved" indicator: a fresh confirmation right after Save, and a quiet badge while saved data exists
             if st.session_state.get("apr_just_saved") == rid:
