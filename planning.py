@@ -6868,7 +6868,7 @@ def build_ap_review_full_xlsx(view, program_title="All Programs"):
 def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subtitle=""):
     """AP Progress Review as a print-ready Excel sheet (bytes). Same columns, labels and order as the
     PowerPoint export (_PPT_AP_REVIEW_COLS): merged title row, header row, then the data, all with
-    thin borders and Times New Roman 12. Set up for A4 landscape, one page wide, header rows repeated."""
+    thin borders and Times New Roman 14. Set up for A4 landscape, one page wide, header rows repeated."""
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -6876,7 +6876,7 @@ def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subt
     from openpyxl.worksheet.page import PageMargins
 
     FN = _FOLLOWUP_XLSX_FONT
-    SIZE = 12
+    SIZE = 14
     spec = [(k, lbl, w) for k, lbl, w in (col_spec or _PPT_AP_REVIEW_COLS) if k in view.columns]
     keys = [k for k, _, _ in spec]
     n_cols = max(len(spec), 1)
@@ -6896,7 +6896,7 @@ def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subt
     ws["A1"].font = Font(name=FN, size=SIZE, bold=True, color="FFFFFF")
     ws["A1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
-    ws.row_dimensions[1].height = 24
+    ws.row_dimensions[1].height = 28
 
     # Row 2: column headers
     hdr_row = 2
@@ -6937,10 +6937,10 @@ def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subt
         lines = 1
         for k, wd in zip(keys, widths):
             txt = "" if pd.isna(r[k]) else str(r[k])
-            per_line = max(4, int(wd * 1.1))
+            per_line = max(4, int(wd * 1.1 * 12 / SIZE))
             lines = max(lines, sum(max(1, -(-len(part) // per_line)) for part in txt.split("\n")))
-        ws.row_dimensions[i].height = min(409, lines * 15.5 + 4)
-    ws.row_dimensions[hdr_row].height = 34
+        ws.row_dimensions[i].height = min(409, lines * SIZE * 1.3 + 4)
+    ws.row_dimensions[hdr_row].height = 40
     ws.freeze_panes = ws.cell(row=hdr_row + 1, column=1)
 
     # Print setup: A4 landscape, one page wide, title + header repeated on every page
