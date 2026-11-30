@@ -6799,6 +6799,67 @@ _PPT_AP_REVIEW_COLS = [
 ]
 
 
+def build_ap_review_full_xlsx(view, program_title="All Programs"):
+    """AP Progress Review table (all columns) as a Times New Roman Excel table (bytes)."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+
+    FN = _FOLLOWUP_XLSX_FONT
+    cols = list(view.columns)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "AP Progress Review"
+    ws["A1"] = f"AP Progress Review - {program_title}"
+    ws["A1"].font = Font(name=FN, size=14, bold=True, color="1A5276")
+
+    hdr_row = 3
+    for j, c in enumerate(cols, start=1):
+        cell = ws.cell(row=hdr_row, column=j, value=c)
+        cell.font = Font(name=FN, size=12, bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1A5276")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    tl_fill = {"On Time": "D4EDDA", "Late": "FFE8B3", "Overdue": "F8D7DA", "Not Yet Due": "D6EAF8"}
+    for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
+        for j, c in enumerate(cols, start=1):
+            v = r[c]
+            if c == "Due Date":
+                d = pd.to_datetime(v, errors="coerce")
+                v = d.to_pydatetime() if not pd.isna(d) else None
+            elif c == "NMOS":
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    pass
+            cell = ws.cell(row=i, column=j, value=v)
+            cell.font = Font(name=FN, size=11)
+            cell.alignment = Alignment(vertical="top", wrap_text=True,
+                                       horizontal="center" if c in ("NMOS", "Current NMOS", "Current PMOS", "Current TMOS", "Purchase Order", "Order Quantity",
+                                                                    "Status", "Timeliness", "Due Date") else "left")
+            if c == "Due Date" and v is not None:
+                cell.number_format = "dd-mmm-yyyy"
+            if c == "NMOS" and isinstance(v, float):
+                cell.number_format = "0.00"
+            if c == "Timeliness" and v in tl_fill:
+                cell.fill = PatternFill("solid", fgColor=tl_fill[v])
+
+    last = hdr_row + len(view)
+    tbl = Table(displayName="APProgressReviewFull", ref=f"A{hdr_row}:{get_column_letter(len(cols))}{last}")
+    tbl.tableStyleInfo = TableStyleInfo(name="TableStyleLight1", showRowStripes=True)
+    ws.add_table(tbl)
+    ws.freeze_panes = ws.cell(row=hdr_row + 1, column=1)
+    for j, c in enumerate(cols, start=1):
+        longest = max([len(str(c))] + [len(str(x)) for x in view[c].tolist()])
+        ws.column_dimensions[get_column_letter(j)].width = min(max(12, longest + 2), 45)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subtitle=""):
     """AP Progress Review as a Times New Roman Excel table (bytes). Same columns, labels and
     order as the PowerPoint export (_PPT_AP_REVIEW_COLS), with the same title as the on-screen table."""
@@ -6815,11 +6876,18 @@ def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subt
     wb = Workbook()
     ws = wb.active
     ws.title = "AP Progress Review"
+    n_cols = max(len(spec), 1)
     ws["A1"] = program_title
-    ws["A1"].font = Font(name=FN, size=14, bold=True, color="1A5276")
+    ws["A1"].font = Font(name=FN, size=16, bold=True, color="FFFFFF")
+    ws["A1"].fill = PatternFill("solid", fgColor="1A5276")
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
+    ws.row_dimensions[1].height = 30
     if subtitle:
         ws["A2"] = subtitle
         ws["A2"].font = Font(name=FN, size=11, italic=True, color="5D6D7E")
+        ws["A2"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=n_cols)
 
     hdr_row = 4
     for j, (k, lbl, w) in enumerate(spec, start=1):
@@ -7368,22 +7436,23 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
 
     # Downloads: Excel (all columns) and PowerPoint (selected columns)
     _stamp = datetime.now().strftime("%Y%m%d")
-    dl1, dl2 = st.columns(2)
+    dl1, dl2, dl3 = st.columns(3)
     with dl1:
         try:
             st.download_button(
-                label="📥 Download AP Progress Review (Excel)",
-                data=build_ap_review_xlsx(
-                    view,
-                    " ".join(x for x in (program_name, period_label, "Reviewed Action Points") if x),
-                    subtitle="; ".join(f"{lbl}: {', '.join(vals)}" for lbl, vals in
-                                       (("Program", prog_f), ("Material", mat_f), ("Status", stat_f),
-                                        ("Responsible Body", body_f)) if vals)),
+                label="📥 Download AP Progress Review (Excel - All Columns)",
+                data=build_ap_review_full_xlsx(view, program_name),
                 file_name=f"ap_progress_review_{program_name}_{_stamp}.xlsx".replace(" ", "_"),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 width="stretch", key="dl_apr_xlsx")
         except Exception as _e:
             st.caption(f"Excel export unavailable: {_e}")
+    # Title for the PPT-layout Excel, e.g. "HIV 4th Q, 2026 Action Plan Progress Review"
+    _xl_prog = ", ".join(prog_f) if prog_f else program_name
+    _xl_period = ""
+    _m = re.match(r"Q([1-4]),\s*(\d{4})", period_label or "")
+    if _m:
+        _xl_period = f"{_m.group(1)}{ {'1': 'st', '2': 'nd', '3': 'rd', '4': 'th'}[_m.group(1)] } Q, {_m.group(2)}"
     with dl2:
         try:
             if not _ensure_pptx():
@@ -7398,6 +7467,22 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
                 width="stretch", key="dl_apr_pptx")
         except ImportError:
             st.caption("PowerPoint export needs the `python-pptx` package (pip install python-pptx).")
+    with dl3:
+        try:
+            st.download_button(
+                label="📥 Download AP Progress Review (Excel - PPT Layout)",
+                data=build_ap_review_xlsx(
+                    view,
+                    f"{_xl_prog} {_xl_period}  Action Plan Progress Review".replace("  ", " ").strip()
+                    if _xl_period else f"{_xl_prog} Action Plan Progress Review",
+                    subtitle="; ".join(f"{lbl}: {', '.join(vals)}" for lbl, vals in
+                                       (("Program", prog_f), ("Material", mat_f), ("Status", stat_f),
+                                        ("Responsible Body", body_f)) if vals)),
+                file_name=f"ap_progress_review_ppt_layout_{program_name}_{_stamp}.xlsx".replace(" ", "_"),
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                width="stretch", key="dl_apr_xlsx_ppt")
+        except Exception as _e:
+            st.caption(f"Excel export unavailable: {_e}")
 
     # Review analysis of all open action points, below the table
     _render_ap_review_analysis(df, _clean, _to_date, _current_mos)
