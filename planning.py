@@ -2060,7 +2060,6 @@ def _load_expert_plan_records_cached(program, quarter, year, allowed_programs):
                     'Justification': rec.get('justification') or '',
                     'Corrective Action': rec.get('corrective_action') or '',
                     'Corrective Due Date': rec.get('corrective_due_date') or '',
-                    'Corrective Responsible Body': rec.get('corrective_responsible_body') or '',
                     'Status': rec.get('status', 'Pending'), 'Quarter': rec.get('quarter'),
                     'Year': rec.get('year'), 'Program': rec.get('program'),
                     'Updated At': rec.get('updated_at'), 'Created At': rec.get('created_at'),
@@ -2125,8 +2124,9 @@ def save_expert_plan_record(record):
 
 
 def save_ap_review_entry(record_id, justification, corrective_action, corrective_due_date=None,
-                         corrective_body=""):
-    """Save only the AP Progress Review fields of one record (never touches the plan itself)."""
+                         responsible_body=None):
+    """Save the AP Progress Review fields of one record. When a Responsible Body is given it replaces the
+    plan's previous one (the body is reassigned during the review); nothing else of the plan is touched."""
     supabase = get_supabase()
     if supabase is None:
         return False
@@ -2135,20 +2135,10 @@ def save_ap_review_entry(record_id, justification, corrective_action, corrective
         "corrective_action": (corrective_action or "").strip(),
         "corrective_due_date": corrective_due_date.isoformat() if corrective_due_date else None,
     }
+    if responsible_body is not None and responsible_body.strip():
+        payload["responsible_body"] = responsible_body.strip()
     try:
-        try:
-            supabase.table("expert_plan_records").update(
-                {**payload, "corrective_responsible_body": (corrective_body or "").strip()}
-            ).eq("record_id", record_id).execute()
-        except Exception as e:
-            if "corrective_responsible_body" not in str(e):
-                raise
-            # Column not created yet: still save the other review fields, and say what to add
-            supabase.table("expert_plan_records").update(payload).eq("record_id", record_id).execute()
-            if (corrective_body or "").strip():
-                st.warning("Saved, but the Responsible Body could not be stored: add the column in Supabase "
-                           "(SQL: alter table expert_plan_records add column if not exists "
-                           "corrective_responsible_body text;).")
+        supabase.table("expert_plan_records").update(payload).eq("record_id", record_id).execute()
         load_expert_plan_records.clear()
         return True
     except Exception as e:
@@ -6980,7 +6970,6 @@ def _apr_delete_saved(rid, record_id):
         st.session_state[f"apr_just_{rid}"] = ""
         st.session_state[f"apr_corr_{rid}"] = ""
         st.session_state[f"apr_due_{rid}"] = None
-        st.session_state[f"apr_body_{rid}"] = []
     st.session_state["apr_delete_id"] = None
 
 
@@ -6991,7 +6980,6 @@ def _apr_clear_fields(rid):
     st.session_state[f"apr_just_{rid}"] = ""
     st.session_state[f"apr_corr_{rid}"] = ""
     st.session_state[f"apr_due_{rid}"] = None
-    st.session_state[f"apr_body_{rid}"] = []
 
 
 def _render_ap_review_analysis(df, clean, to_date, current_mos):
@@ -7179,8 +7167,7 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
 
     df = pd.DataFrame(records)
     for c in ("Material", "NMOS", "Purchase Order", "Order Quantity", "Identified Problem",
-              "Justification", "Corrective Action", "Corrective Due Date", "Corrective Responsible Body",
-              "Status", "Program",
+              "Justification", "Corrective Action", "Corrective Due Date", "Status", "Program",
               "Action Point", "Due Date", "Completion Date", "Responsible Body"):
         if c not in df.columns:
             df[c] = ""
@@ -7265,7 +7252,13 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
         """A cell can hold several responsible bodies separated by commas."""
         return [b.strip() for b in _clean(v).split(",") if b.strip()]
 
-    _body_opts = sorted({b for v in df["Responsible Body"] for b in _body_list(v)})
+    _body_universe = {b for v in df["Responsible Body"] for b in _body_list(v)}
+    try:
+        # load_expert_plan_records returns a list of dicts: collect every body used in any record
+        for _rec in (load_expert_plan_records() or []):
+            _body_universe |= set(_body_list(_rec.get("Responsible Body")))
+    except Exception:
+        pass
 
     materials = sorted({_clean(m) for m in df["Material"] if _clean(m)})
     _choice = st.selectbox("Material Description", ["Select Material"] + materials, index=0, key="apr_pick")
@@ -7302,8 +7295,8 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
         status = _clean(row["Status"])
         saved_j, saved_c = _clean(row["Justification"]), _clean(row["Corrective Action"])
         saved_d = _to_date(row["Corrective Due Date"])
-        saved_b = _clean(row["Corrective Responsible Body"])
-        has_saved = bool(saved_j or saved_c or saved_d or saved_b)
+        saved_b = _clean(row["Responsible Body"])   # current body: the plan's, or the one set in an earlier review
+        has_saved = bool(saved_j or saved_c or saved_d)
 
         with st.container():
             # Stock Info style card. Rows: NMOS/PO/Qty | Identified Problem | Action Point |
@@ -7340,12 +7333,13 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
             _corr_min = min(_today_d, saved_d) if saved_d else _today_d
             corr_due = f3.date_input("Corrective Action Due Date", value=saved_d, min_value=_corr_min,
                                      key=f"apr_due_{rid}")
-            # Responsible Body dropdown: any body found in this review (plus a previously saved one)
-            _saved_bodies = _body_list(saved_b)
-            _body_options = sorted(set(_body_opts) | set(_saved_bodies))
-            corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_saved_bodies,
-                                           key=f"apr_body_{rid}", placeholder="Select")
+            # Responsible Body: starts with the current one; choose one or several. Saving replaces the former.
+            _cur_bodies = _body_list(saved_b)
+            _body_options = sorted(set(_body_universe) | set(_cur_bodies))
+            corr_body_sel = f4.multiselect("Responsible Body", _body_options, default=_cur_bodies,
+                                           key=f"apr_body_{rid}", placeholder="Select one or more")
             corr_body = ", ".join(corr_body_sel)
+            _body_changed = set(corr_body_sel) != set(_cur_bodies)
 
             # Green "Saved" indicator: a fresh confirmation right after Save, and a quiet badge while saved data exists
             if st.session_state.get("apr_just_saved") == rid:
@@ -7358,7 +7352,7 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
                             unsafe_allow_html=True)
 
             if st.session_state.get("apr_delete_id") == rid:
-                st.warning("Delete the saved Justification, Corrective Action, Due Date and Responsible Body of this action point? "
+                st.warning("Delete the saved Justification, Corrective Action and Due Date of this action point? "
                            "The action plan record itself is not deleted.")
                 d1, d2, _sp = st.columns([1, 1, 4])
                 d1.button("✅ Confirm Delete", key=f"apr_delete_confirm_{rid}", type="primary", width="stretch",
@@ -7369,8 +7363,8 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
             else:
                 b1, b2, b3, _sp = st.columns([1, 1, 1, 3])
                 if b1.button("💾 Save", key=f"apr_save_{rid}", type="primary", width="stretch"):
-                    if not (_clean(justification) or _clean(corrective) or corr_due or corr_body):
-                        st.warning("Enter a Justification, Corrective Action, Due Date or Responsible Body first.")
+                    if not (_clean(justification) or _clean(corrective) or corr_due or _body_changed):
+                        st.warning("Enter a Justification, Corrective Action, Due Date or change the Responsible Body first.")
                     elif corr_due and corr_due < datetime.now().date() and corr_due != saved_d:
                         st.warning("Corrective Action Due Date cannot be in the past. Select today or a later date.")
                     elif save_ap_review_entry(row["record_id"], justification, corrective, corr_due, corr_body):
@@ -7386,15 +7380,11 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
     # Table: only action points whose Justification / Corrective Action / Due Date were entered
     # ------------------------------------------------------------------
     _has_entry = ((df["Justification"].map(_clean) != "") | (df["Corrective Action"].map(_clean) != "")
-                  | (df["Corrective Due Date"].map(_clean) != "")
-                  | (df["Corrective Responsible Body"].map(_clean) != ""))
+                  | (df["Corrective Due Date"].map(_clean) != ""))
     rdf = df[_has_entry].reset_index(drop=True)
     if rdf.empty:
         _render_ap_review_analysis(df, _clean, _to_date, _current_mos)
         return
-    # The Responsible Body chosen in the review (like the Corrective Due Date) replaces the plan's one in this table
-    rdf["Responsible Body"] = [_clean(c) or _clean(b) for c, b in
-                               zip(rdf["Corrective Responsible Body"], rdf["Responsible Body"])]
     st.markdown(f"### {' '.join(x for x in (program_name, period_label, 'Reviewed Action Points') if x)}")
 
     # Filters apply to this table only
