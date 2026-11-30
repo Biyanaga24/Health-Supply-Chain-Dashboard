@@ -6799,8 +6799,9 @@ _PPT_AP_REVIEW_COLS = [
 ]
 
 
-def build_ap_review_xlsx(view, program_title="All Programs"):
-    """AP Progress Review table (all columns) as a Times New Roman Excel table (bytes)."""
+def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subtitle=""):
+    """AP Progress Review as a Times New Roman Excel table (bytes). Same columns, labels and
+    order as the PowerPoint export (_PPT_AP_REVIEW_COLS), with the same title as the on-screen table."""
     import io
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment
@@ -6808,52 +6809,55 @@ def build_ap_review_xlsx(view, program_title="All Programs"):
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
     FN = _FOLLOWUP_XLSX_FONT
-    cols = list(view.columns)
+    spec = [(k, lbl, w) for k, lbl, w in (col_spec or _PPT_AP_REVIEW_COLS) if k in view.columns]
+    keys = [k for k, _, _ in spec]
+    center = {"NMOS", "Current NMOS", "Current PMOS", "Current TMOS", "Purchase Order", "Order Quantity", "Due Date"}
     wb = Workbook()
     ws = wb.active
     ws.title = "AP Progress Review"
-    ws["A1"] = f"AP Progress Review - {program_title}"
+    ws["A1"] = program_title
     ws["A1"].font = Font(name=FN, size=14, bold=True, color="1A5276")
+    if subtitle:
+        ws["A2"] = subtitle
+        ws["A2"].font = Font(name=FN, size=11, italic=True, color="5D6D7E")
 
-    hdr_row = 3
-    for j, c in enumerate(cols, start=1):
-        cell = ws.cell(row=hdr_row, column=j, value=c)
+    hdr_row = 4
+    for j, (k, lbl, w) in enumerate(spec, start=1):
+        cell = ws.cell(row=hdr_row, column=j, value=lbl)
         cell.font = Font(name=FN, size=12, bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1A5276")
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
-    tl_fill = {"On Time": "D4EDDA", "Late": "FFE8B3", "Overdue": "F8D7DA", "Not Yet Due": "D6EAF8"}
     for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
-        for j, c in enumerate(cols, start=1):
-            v = r[c]
-            if c == "Due Date":
+        for j, k in enumerate(keys, start=1):
+            v = r[k]
+            if k == "Due Date":
                 d = pd.to_datetime(v, errors="coerce")
                 v = d.to_pydatetime() if not pd.isna(d) else None
-            elif c == "NMOS":
+            elif k == "NMOS":
                 try:
                     v = float(v)
                 except (TypeError, ValueError):
                     pass
             cell = ws.cell(row=i, column=j, value=v)
             cell.font = Font(name=FN, size=11)
-            cell.alignment = Alignment(vertical="top", wrap_text=True,
-                                       horizontal="center" if c in ("NMOS", "Current NMOS", "Current PMOS", "Current TMOS", "Purchase Order", "Order Quantity",
-                                                                    "Status", "Timeliness", "Due Date") else "left")
-            if c == "Due Date" and v is not None:
+            cell.alignment = Alignment(vertical="top", wrap_text=True, horizontal="left")
+            if k == "Due Date" and v is not None:
                 cell.number_format = "dd-mmm-yyyy"
-            if c == "NMOS" and isinstance(v, float):
+            if k == "NMOS" and isinstance(v, float):
                 cell.number_format = "0.00"
-            if c == "Timeliness" and v in tl_fill:
-                cell.fill = PatternFill("solid", fgColor=tl_fill[v])
 
-    last = hdr_row + len(view)
-    tbl = Table(displayName="APProgressReview", ref=f"A{hdr_row}:{get_column_letter(len(cols))}{last}")
+    last = hdr_row + max(len(view), 1)
+    tbl = Table(displayName="APProgressReview", ref=f"A{hdr_row}:{get_column_letter(len(spec))}{last}")
     tbl.tableStyleInfo = TableStyleInfo(name="TableStyleLight1", showRowStripes=True)
     ws.add_table(tbl)
     ws.freeze_panes = ws.cell(row=hdr_row + 1, column=1)
-    for j, c in enumerate(cols, start=1):
-        longest = max([len(str(c))] + [len(str(x)) for x in view[c].tolist()])
-        ws.column_dimensions[get_column_letter(j)].width = min(max(12, longest + 2), 45)
+    for j, (k, lbl, w) in enumerate(spec, start=1):
+        ws.column_dimensions[get_column_letter(j)].width = max(11, round(w * 15))
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -7264,7 +7268,7 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
     st.markdown(f"### {' '.join(x for x in (program_name, period_label, 'Reviewed Action Points') if x)}")
 
     # Filters apply to this table only
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
         _prog_opts = sorted(rdf["Program"].dropna().astype(str).unique().tolist())
         prog_f = st.multiselect("Program", _prog_opts,
@@ -7276,6 +7280,17 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
     with c3:
         stat_f = st.multiselect("Status", sorted(rdf["Status"].dropna().astype(str).unique().tolist()),
                                 key="apr_status_filter", placeholder="All")
+
+    def _bodies(v):
+        """A cell can hold several responsible bodies separated by commas."""
+        return [b.strip() for b in _clean(v).split(",") if b.strip()]
+
+    with c4:
+        _body_opts = sorted({b for v in rdf["Responsible Body"] for b in _bodies(v)})
+        body_f = st.multiselect("Responsible Body", _body_opts,
+                                key="apr_body_filter", placeholder="All")
+    if body_f:
+        rdf = rdf[rdf["Responsible Body"].map(lambda v: any(b in body_f for b in _bodies(v)))]
     if prog_f:
         rdf = rdf[rdf["Program"].astype(str).isin(prog_f)]
     if mat_f:
@@ -7358,7 +7373,12 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
         try:
             st.download_button(
                 label="📥 Download AP Progress Review (Excel)",
-                data=build_ap_review_xlsx(view, program_name),
+                data=build_ap_review_xlsx(
+                    view,
+                    " ".join(x for x in (program_name, period_label, "Reviewed Action Points") if x),
+                    subtitle="; ".join(f"{lbl}: {', '.join(vals)}" for lbl, vals in
+                                       (("Program", prog_f), ("Material", mat_f), ("Status", stat_f),
+                                        ("Responsible Body", body_f)) if vals)),
                 file_name=f"ap_progress_review_{program_name}_{_stamp}.xlsx".replace(" ", "_"),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 width="stretch", key="dl_apr_xlsx")
