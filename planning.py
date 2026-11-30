@@ -7329,10 +7329,12 @@ def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_fi
                 inline_metrics=True,
             )], full_width=True, flush=True)
 
-            # Justification | Corrective Action | Due Date on one row (prefilled when already saved)
-            f1, f2, f3, f4 = st.columns([2, 2, 1, 1.5])
+            # Row 1: Justification | Corrective Action. Row 2: Due Date | Responsible Body (prefilled when already saved)
+            f1, f2 = st.columns(2)
             justification = f1.text_area("Justification", value=saved_j, key=f"apr_just_{rid}", height=110)
             corrective = f2.text_area("Corrective Action", value=saved_c, key=f"apr_corr_{rid}", height=110)
+            # Second row: Corrective Action Due Date | Responsible Body
+            f3, f4 = st.columns(2)
             _today_d = datetime.now().date()
             # No back planning (a previously saved older date stays selectable so the widget doesn't crash)
             _corr_min = min(_today_d, saved_d) if saved_d else _today_d
