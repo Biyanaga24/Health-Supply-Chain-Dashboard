@@ -36,17 +36,36 @@ from forecast_core import (
     build_yearly_forecast_input,
     run_forecast,
 )
-from morbidity import render_morbidity_section
 
 # ============================================================================
 # TAB CONSTANTS
 # ============================================================================
 TAB_OPTIONS = [
+    "Action Plan Dashboard",
     "Historical Data",
     "Expert Action Plan",
-    "Action Plan Follow Up",
+    "AP Progress Review",
     "System Generated Action Plan",
 ]
+
+# Users whose saved tab access still says "Action Plan Follow Up" keep their access
+# to the renamed dashboard (and get the new review tab with it).
+# Display names. The internal tab keys stay as they are, because they are what is stored in
+# each user's tab access.
+TAB_LABELS = {
+    "Action Plan Dashboard": "AP Dashboard",
+    "System Generated Action Plan": "System Action Plan",
+}
+
+_LEGACY_TAB_ALIASES = {"Action Plan Follow Up": ["Action Plan Dashboard", "AP Progress Review"]}
+
+
+def _expand_legacy_tabs(tabs):
+    out = []
+    for t in (tabs or []):
+        out.append(t)
+        out.extend(_LEGACY_TAB_ALIASES.get(t, []))
+    return out
 
 # ============================================================================
 # CUSTOM CSS (Sidebar & Tabs styling removed for standard buttons)
@@ -230,7 +249,12 @@ def inject_custom_css():
         [class*="st-key-main_tabbar"] [role="radiogroup"] > label > div:first-child { display: none !important; }
         [class*="st-key-main_tabbar"] [role="radiogroup"] > label p {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
-            font-size: 15px; font-weight: 600; color: #4a5a6a;
+            font-size: 30px !important; font-weight: 900 !important; color: #4a5a6a;
+        }
+        [class*="st-key-main_tabbar"] [role="radiogroup"] > label p,
+        [class*="st-key-main_tabbar"] [role="radiogroup"] > label span,
+        [class*="st-key-main_tabbar"] [role="radiogroup"] > label div[data-testid="stMarkdownContainer"] {
+            font-size: 30px !important; font-weight: 900 !important;
         }
         [class*="st-key-main_tabbar"] [role="radiogroup"] > label:hover { background: rgba(46,134,193,0.10); }
         [class*="st-key-main_tabbar"] [role="radiogroup"] > label:has(input:checked) {
@@ -389,6 +413,91 @@ def inject_custom_css():
         .progress-status-card.card-pending { background: linear-gradient(135deg, #fcc419 0%, #ff922b 100%); }
         .progress-status-card.card-initiated { background: linear-gradient(135deg, #6f42c1 0%, #cc5de8 100%); }
 
+        /* Level of Urgency cards - white card with a coloured edge only
+           (unlike Timeliness cards: horizontal layout, thick coloured left edge, share bar) */
+        .progress-status-card.urg-card {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            text-align: left;
+            padding: 10px 16px;
+            min-height: 74px;
+            background: #ffffff;
+            border: 1px solid #e3e8ee;
+            border-left: 8px solid var(--urg);
+            position: relative;
+            overflow: hidden;
+        }
+        .progress-status-card.urg-card .urg-left { display: flex; align-items: center; gap: 12px; }
+        .progress-status-card.urg-card .urg-icon {
+            font-size: 20px;
+            width: 40px; height: 40px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 50%;
+            background: color-mix(in srgb, var(--urg) 14%, #ffffff);
+        }
+        .progress-status-card.urg-card .urg-label {
+            font-size: 15px; font-weight: 700; color: var(--urg); letter-spacing: 0.5px; text-transform: uppercase;
+        }
+        .progress-status-card.urg-card .urg-sub { font-size: 11px; color: #666; }
+        .progress-status-card.urg-card .urg-count {
+            font-size: 32px; font-weight: 800; color: var(--urg); line-height: 1;
+        }
+        .progress-status-card.urg-card .urg-bar {
+            position: absolute; left: 0; bottom: 0; height: 4px;
+            background: var(--urg);
+        }
+        .progress-status-card.urg-card.active {
+            box-shadow: 0 0 0 2px #ffd700, 0 4px 20px rgba(255,215,0,0.45);
+        }
+        .progress-status-card.urg-high   { --urg: #dc3545; }
+        .progress-status-card.urg-medium { --urg: #f59f00; }
+        .progress-status-card.urg-low    { --urg: #1971c2; }
+
+        /* Criticality cards — same horizontal layout as urgency cards */
+        .progress-status-card.crit-card {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 10px;
+            text-align: left;
+            padding: 10px 16px;
+            min-height: 74px;
+            background: #ffffff;
+            border: 1px solid #e3e8ee;
+            border-left: 8px solid var(--crit);
+            position: relative;
+            overflow: hidden;
+        }
+        .progress-status-card.crit-card .urg-left { display: flex; align-items: center; gap: 12px; }
+        .progress-status-card.crit-card .urg-icon {
+            font-size: 20px;
+            width: 40px; height: 40px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 50%;
+            background: color-mix(in srgb, var(--crit) 14%, #ffffff);
+        }
+        .progress-status-card.crit-card .urg-label {
+            font-size: 15px; font-weight: 700; color: var(--crit); letter-spacing: 0.5px; text-transform: uppercase;
+        }
+        .progress-status-card.crit-card .urg-sub { font-size: 11px; color: #666; }
+        .progress-status-card.crit-card .urg-count {
+            font-size: 22px; font-weight: 800; color: var(--crit); line-height: 1;
+        }
+        .progress-status-card.crit-card .urg-bar {
+            position: absolute; left: 0; bottom: 0; height: 4px;
+            background: var(--crit);
+        }
+        .progress-status-card.crit-card.active {
+            box-shadow: 0 0 0 2px #ffd700, 0 4px 20px rgba(255,215,0,0.45);
+        }
+        .progress-status-card.crit-critical { --crit: #dc3545; }
+        .progress-status-card.crit-high     { --crit: #f59f00; }
+        .progress-status-card.crit-moderate { --crit: #17a2b8; }
+        .progress-status-card.crit-low      { --crit: #28a745; }
+        .progress-status-card.crit-closed   { --crit: #6c757d; }
+
         .filter-row {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
@@ -419,12 +528,29 @@ def inject_custom_css():
         .progress-summary-container .stColumns { gap: 5px; }
 
         .progress-summary-title {
-            font-size: 18px;
+            font-size: 16px;
             font-weight: 700;
-            color: #1a5276;
+            color: #ffffff !important;
             margin: 5px 0 5px 0;
             font-family: 'Times New Roman', Times, serif !important;
+            background: linear-gradient(90deg, #1a5276 0%, #2e86c1 100%);
+            border-left: 5px solid #e8f1f9;
+            border-radius: 8px;
+            padding: 8px 14px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.12);
         }
+        .progress-summary-title span, .progress-summary-title b { color: #ffffff !important; }
+
+        /* No-background variant: blue text, transparent background (Status, Timeliness, Urgency & Criticality subtitles) */
+        .progress-summary-title.title-inverted {
+            color: #1a5276 !important;
+            background: none !important;
+            border: none;
+            border-left: 5px solid #1a5276;
+            box-shadow: none;
+        }
+        .progress-summary-title.title-inverted span,
+        .progress-summary-title.title-inverted b { color: #1a5276 !important; }
 
         .js-plotly-plot .plotly .main-svg { overflow: visible !important; }
         .js-plotly-plot .plotly .xaxislayer-above, 
@@ -555,6 +681,46 @@ def inject_custom_css():
             padding: 2px 0 6px 0;
             margin-bottom: 12px;
             border-bottom: 2px solid #2e86c1;
+        }
+
+        /* Main Tabs on the main panel: bold, full width, blue palette */
+        [class*="st-key-main_tab_"] button {
+            width: 100% !important;
+            background: #eaf2f8 !important;
+            border: 1px solid #aed6f1 !important;
+            color: #1a5276 !important;
+        }
+        [class*="st-key-main_tab_"] button p {
+            font-weight: 700 !important;
+            font-size: 1rem !important;
+            color: #1a5276 !important;
+        }
+        [class*="st-key-main_tab_"] button:hover {
+            background: #d6eaf8 !important;
+            border-color: #2e86c1 !important;
+        }
+        [class*="st-key-main_tab_"] button[kind="primary"],
+        [class*="st-key-main_tab_"] button[data-testid="stBaseButton-primary"] {
+            /* same colour as the active sidebar tab */
+            background: linear-gradient(135deg, #f59f00 0%, #f76707 35%, #d6336c 70%, #7048e8 100%) !important;
+            border: 1px solid #ffd43b !important;
+            box-shadow: 0 3px 12px rgba(214, 51, 108, 0.40) !important;
+        }
+        [class*="st-key-main_tab_"] button[kind="primary"] p,
+        [class*="st-key-main_tab_"] button[data-testid="stBaseButton-primary"] p {
+            color: #ffffff !important;
+        }
+
+        /* Main Tabs in the sidebar: left-aligned labels */
+        [class*="st-key-btn_nav_"] button {
+            justify-content: flex-start !important;
+            text-align: left !important;
+        }
+        [class*="st-key-btn_nav_"] button > div,
+        [class*="st-key-btn_nav_"] button p {
+            width: 100%;
+            text-align: left !important;
+            justify-content: flex-start !important;
         }
 
         /* Clickable summary cards: an invisible button is stretched over the (unchanged) card so a click toggles the table below it. */
@@ -714,6 +880,10 @@ _SC_CSS = (
     ".sc-metric{background:#fff;border-radius:8px;padding:7px 6px;text-align:center;}"
     ".sc-metric .k{display:block;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:.4px;}"
     ".sc-metric .v{display:block;font-size:15px;font-weight:700;color:#1a5276;margin-top:2px;}"
+    ".sc-metrics.inline .sc-metric .k,.sc-metrics.inline .sc-metric .v{display:inline;margin:0;}"
+    ".sc-metrics.inline .sc-metric .k{text-transform:none;font-size:13px;letter-spacing:0;margin-right:5px;}"
+    ".sc-metrics.inline .sc-metric .v{font-size:15px;}"
+    ".sc-metrics.inline .sc-metric{text-align:left;padding:7px 12px;}"
     ".sc-block{background:#fff;border-radius:8px;padding:8px 12px;margin-top:6px;font-size:14px;line-height:1.45;"
     "border-left:4px solid #2e86c1;}"
     ".sc-block.problem{background:#fdecea;border-left-color:#dc3545;}"
@@ -721,6 +891,10 @@ _SC_CSS = (
     ".sc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}"
     ".sc-chip{background:#fff;border-radius:20px;padding:4px 11px;font-size:12px;color:#333;}"
     ".sc-chip b{color:#1a5276;}"
+    ".sc-grid.flush{gap:0;margin:0;}"
+    ".sc-grid.flush .sc-card{background:transparent;padding:0;border-radius:0;box-shadow:none;}"
+    ".sc-grid.flush .sc-card:hover{transform:none;box-shadow:none;}"
+    ".sc-grid.flush .sc-inner{border-radius:0;}"
     "</style>"
 )
 
@@ -744,23 +918,146 @@ def _sc_badge(text, color):
 def _urgency_color(u):
     u = str(u or "").lower()
     if any(k in u for k in ("critical", "high", "urgent", "immediate")):
-        return "#dc3545"
+        return "#dc3545"   # red
     if "medium" in u or "moderate" in u:
-        return "#fd7e14"
+        return "#fcc419"   # yellow
     if "low" in u:
-        return "#28a745"
+        return "#1971c2"   # blue
     return "#6c757d"
 
 
-def _stock_style_card_html(title, badge_html, metrics, problem, action, chips):
+def _urgency_badge_html(urgency_val):
+    """Return a colored HTML badge for the Level of Urgency cell/chip."""
+    u = str(urgency_val or "").strip()
+    if not u:
+        return ""
+    color = _urgency_color(u)
+    text_color = "#333" if _urgency_color(u) == "#fcc419" else "#fff"
+    return (f'<span style="display:inline-block;padding:2px 10px;border-radius:12px;'
+            f'background:{color};color:{text_color};font-size:12px;font-weight:600;">{_html.escape(u)}</span>')
+
+
+def _timeliness_badge_html(timeliness_val):
+    """Return a colored HTML badge for the Timeliness cell, matching the Status/Urgency style."""
+    t = str(timeliness_val or "").strip()
+    if not t:
+        return ""
+    tl = t.lower()
+    if tl == "on time":
+        color, text_color = "#28a745", "#fff"
+    elif tl == "late":
+        color, text_color = "#fcc419", "#333"
+    elif tl == "overdue":
+        color, text_color = "#dc3545", "#fff"
+    elif tl == "not yet due":
+        color, text_color = "#2e86c1", "#fff"
+    else:
+        color, text_color = "#6c757d", "#fff"
+    return (f'<span style="display:inline-block;padding:2px 10px;border-radius:12px;'
+            f'background:{color};color:{text_color};font-size:12px;font-weight:600;">{_html.escape(t)}</span>')
+
+
+# ---------------------------------------------------------------------------
+# FCEF — Follow-up Criticality & Escalation Framework
+# Criticality = Urgency  ✕  Timeliness  (per the FCEF matrix)
+# ---------------------------------------------------------------------------
+_CRITICALITY_MATRIX = {
+    # (urgency_norm, timeliness_norm) → criticality
+    ('high',   'not yet due'): 'High',
+    ('high',   'on time'):     'High',
+    ('high',   'late'):        'Critical',
+    ('high',   'overdue'):     'Critical',
+    ('medium', 'not yet due'): 'Low',
+    ('medium', 'on time'):     'Moderate',
+    ('medium', 'late'):        'High',
+    ('medium', 'overdue'):     'Critical',
+    ('low',    'not yet due'): 'Low',
+    ('low',    'on time'):     'Low',
+    ('low',    'late'):        'Moderate',
+    ('low',    'overdue'):     'High',
+}
+
+_CRITICALITY_COLOR = {
+    'Critical': ('#dc3545', '#fff'),
+    'High':     ('#f59f00', '#333'),
+    'Moderate': ('#17a2b8', '#fff'),
+    'Low':      ('#28a745', '#fff'),
+    'Closed':   ('#6c757d', '#fff'),
+}
+
+_CRITICALITY_CSS = {
+    'Critical': 'crit-critical',
+    'High':     'crit-high',
+    'Moderate': 'crit-moderate',
+    'Low':      'crit-low',
+    'Closed':   'crit-closed',
+}
+
+_CRITICALITY_ICON = {
+    'Critical': '🔴',
+    'High':     '🟠',
+    'Moderate': '🔵',
+    'Low':      '🟢',
+    'Closed':   '⚫',
+}
+
+
+def compute_criticality(urgency_val, timeliness_label, status=None):
+    """Return the FCEF criticality string.
+
+    Rules:
+      * Completed            -> 'Closed' (regardless of urgency / timeliness)
+      * Initiated            -> new action point: timeliness is treated as 'Not Yet Due'
+      * Partially Completed / Ongoing / Pending -> FCEF matrix (Urgency x Timeliness)
+    """
+    st_norm = str(status or '').strip().lower()
+    if st_norm == 'completed':
+        return 'Closed'
+    u = str(urgency_val or '').strip().lower()
+    t = str(timeliness_label or '').strip().lower()
+    if st_norm == 'initiated':
+        t = 'not yet due'
+    # Normalise urgency to high / medium / low
+    if u in ('high',):
+        u_norm = 'high'
+    elif u in ('medium',):
+        u_norm = 'medium'
+    elif u in ('low',):
+        u_norm = 'low'
+    else:
+        return ''   # unknown urgency → no criticality
+    return _CRITICALITY_MATRIX.get((u_norm, t), '')
+
+
+def _criticality_badge_html(criticality_val):
+    """Return a colored HTML badge for the Criticality cell."""
+    c = str(criticality_val or '').strip()
+    if not c:
+        return ''
+    color, text_color = _CRITICALITY_COLOR.get(c, ('#6c757d', '#fff'))
+    icon = _CRITICALITY_ICON.get(c, '')
+    return (f'<span style="display:inline-block;padding:2px 10px;border-radius:12px;'
+            f'background:{color};color:{text_color};font-size:12px;font-weight:600;">'
+            f'{icon} {_html.escape(c)}</span>')
+
+
+def _stock_style_card_html(title, badge_html, metrics, problem, action, chips, chips_extra_html="",
+                           inline_metrics=False, extra_metrics=None, title_icon="📦"):
     """One card in the same look as the Stock Info card (blue frame, grey body, white tiles)."""
     m_html = "".join(
-        f'<div class="sc-metric"><span class="k">{_html.escape(str(k))}</span>'
+        f'<div class="sc-metric"><span class="k">{_html.escape(str(k))}{":" if inline_metrics else ""}</span>'
         f'<span class="v">{_sc_val(v) or "-"}</span></div>' for k, v in metrics
     )
     out = (f'<div class="sc-card"><div class="sc-inner">'
-           f'<div class="sc-head"><h4 class="sc-title">📦 {_sc_val(title)}</h4>{badge_html}</div>'
-           f'<div class="sc-metrics">{m_html}</div>')
+           + (f'<div class="sc-head"><h4 class="sc-title">{title_icon + " " if title_icon else ""}{_sc_val(title)}</h4>{badge_html}</div>'
+              if (title or badge_html) else '') +
+           f'<div class="sc-metrics{" inline" if inline_metrics else ""}">{m_html}</div>')
+    if extra_metrics:
+        x_html = "".join(
+            f'<div class="sc-metric"><span class="k">{_html.escape(str(k))}{":" if inline_metrics else ""}</span>'
+            f'<span class="v">{_sc_val(v) or "-"}</span></div>' for k, v in extra_metrics
+        )
+        out += f'<div class="sc-metrics{" inline" if inline_metrics else ""}" style="margin-top:0;">{x_html}</div>'
     if _sc_val(problem):
         out += f'<div class="sc-block problem"><b>⚠️ Identified Problem:</b> {_sc_val(problem)}</div>'
     if _sc_val(action):
@@ -769,13 +1066,16 @@ def _stock_style_card_html(title, badge_html, metrics, problem, action, chips):
         f'<span class="sc-chip">{icon} <b>{_html.escape(lbl)}:</b> {_sc_val(val) or "-"}</span>'
         for icon, lbl, val in chips
     )
-    out += f'<div class="sc-chips">{chip_html}</div></div></div>'
+    out += f'<div class="sc-chips">{chip_html}{chips_extra_html}</div></div></div>'
     return out
 
 
-def _render_stock_style_cards(cards_html_list):
-    st.markdown(_SC_CSS + '<div class="sc-grid">' + "".join(cards_html_list) + '</div>',
-                unsafe_allow_html=True)
+def _render_stock_style_cards(cards_html_list, full_width=False, flush=False):
+    # full_width: one card per row, stretched across the whole panel
+    # flush: no visible frame/gap, so the card touches the panel on all sides
+    _grid_style = ' style="grid-template-columns:1fr;"' if full_width else ''
+    st.markdown(_SC_CSS + f'<div class="sc-grid{" flush" if flush else ""}"{_grid_style}>'
+                + "".join(cards_html_list) + '</div>', unsafe_allow_html=True)
 
 
 _SC_STOCK_CSS = (
@@ -827,11 +1127,13 @@ def _stock_info_card_html(title, rows, system_items):
     out += '<div class="sc-sub">System Generated Action Items</div>'
     if system_items:
         for i, it in enumerate(system_items, 1):
+            _urg_raw = it.get("urgency") or ""
+            _urg_badge = _urgency_badge_html(_urg_raw) if _urg_raw else "-"
             out += (f'<div class="sc-sys"><b>{i}. Identified Problem:</b> {_sc_val(it.get("problem"))}'
                     f'<br><b>Action Point:</b> {_sc_val(it.get("action"))}'
                     f'<div class="meta"><b>Responsible:</b> {_sc_val(it.get("responsible")) or "-"} &nbsp;|&nbsp; '
                     f'<b>Due:</b> {_sc_val(it.get("due_date")) or "-"} &nbsp;|&nbsp; '
-                    f'<b>Urgency:</b> {_sc_val(it.get("urgency")) or "-"}</div></div>')
+                    f'<b>Urgency:</b> {_urg_badge}</div></div>')
     else:
         out += '<div class="sc-sys">None</div>'
     out += '</div></div>'
@@ -1024,10 +1326,13 @@ def render_admin_page():
                             current_tabs = current_tabs
                         else:
                             current_tabs = []
+                        current_tabs = list(dict.fromkeys(
+                            t for t in _expand_legacy_tabs(current_tabs) if t in TAB_OPTIONS + ["All"]))
                         if not current_tabs:
                             current_tabs = ['All']
                         new_tabs = st.multiselect("Select Tabs", TAB_OPTIONS + ["All"],
                                                   default=current_tabs,
+                                                  format_func=lambda t: TAB_LABELS.get(t, t),
                                                   key=f"edit_tabs_{selected_user['id']}")
                         if st.button("📑 Update Tabs", key=f"update_tabs_{selected_user['id']}", width='stretch'):
                             if update_user_tab_access(str(selected_user['id']), new_tabs):
@@ -1752,6 +2057,9 @@ def _load_expert_plan_records_cached(program, quarter, year, allowed_programs):
                     'Responsible Body': rec.get('responsible_body'),
                     'Due Date': rec.get('due_date'), 'Level of Urgency': rec.get('level_of_urgency') or '',
                     'Completion Date': rec.get('completion_date'),
+                    'Justification': rec.get('justification') or '',
+                    'Corrective Action': rec.get('corrective_action') or '',
+                    'Corrective Due Date': rec.get('corrective_due_date') or '',
                     'Status': rec.get('status', 'Pending'), 'Quarter': rec.get('quarter'),
                     'Year': rec.get('year'), 'Program': rec.get('program'),
                     'Updated At': rec.get('updated_at'), 'Created At': rec.get('created_at'),
@@ -1813,6 +2121,35 @@ def save_expert_plan_record(record):
         return True
     except Exception as e:
         st.error(f"Save failed: {e}"); return False
+
+
+def save_ap_review_entry(record_id, justification, corrective_action, corrective_due_date=None,
+                         responsible_body=None):
+    """Save the AP Progress Review fields of one record. When a Responsible Body is given it replaces the
+    plan's previous one (the body is reassigned during the review); nothing else of the plan is touched."""
+    supabase = get_supabase()
+    if supabase is None:
+        return False
+    payload = {
+        "justification": (justification or "").strip(),
+        "corrective_action": (corrective_action or "").strip(),
+        "corrective_due_date": corrective_due_date.isoformat() if corrective_due_date else None,
+    }
+    if responsible_body is not None and responsible_body.strip():
+        payload["responsible_body"] = responsible_body.strip()
+    try:
+        supabase.table("expert_plan_records").update(payload).eq("record_id", record_id).execute()
+        load_expert_plan_records.clear()
+        return True
+    except Exception as e:
+        if any(k in str(e) for k in ("justification", "corrective_action", "corrective_due_date")):
+            st.error("The review fields could not be saved: add these columns to the 'expert_plan_records' "
+                     "table in Supabase (SQL: alter table expert_plan_records add column if not exists "
+                     "justification text, add column if not exists corrective_action text, "
+                     "add column if not exists corrective_due_date date;).")
+        else:
+            st.error(f"Save failed: {e}")
+        return False
 
 
 def delete_expert_plan_record(record_id):
@@ -1889,6 +2226,56 @@ def get_stock_limits(material=None):
 
 def get_reorder_point(material=None):
     return get_stock_limits(material)[0] + 2   # 8 default (6+2), 6 for vaccine (4+2)
+
+
+# Max stock level used for the "Mobilize & initiate purchase" quantity (all materials)
+MOBILIZE_MAX_MOS = 18
+
+
+def project_mobilize_event(nmos, pipeline_mos, min_s, amc, max_mos=MOBILIZE_MAX_MOS, horizon=12):
+    """Same month-by-month projection as the NMOS trend chart. Each month consumes 1 MOS; pipeline
+    stages (GIT, LC, WB, TMD) are expedited when NMOS falls below the minimum; once the pipeline is
+    used up and NMOS falls below the reorder point (min + 2), a purchase must be initiated.
+    Returns None when everything is OK, else {'month_offset', 'nmos_before', 'qty'} where
+    nmos_before = NMOS of the month just before initiation and qty = (max_mos - nmos_before) x AMC."""
+    try:
+        running = float(nmos) if pd.notna(nmos) else 0.0
+        amc = float(amc) if pd.notna(amc) else 0.0
+    except Exception:
+        return None
+    if amc <= 0:
+        return None
+    reorder = float(min_s) + 2
+    stages = [float(x) for x in pipeline_mos if x and float(x) > 0]
+    idx = 0
+    for i in range(1, horizon + 1):
+        before = running
+        after = running - 1.0
+        fired = False
+        if idx < len(stages) and (before < min_s or after < min_s):
+            after += stages[idx]; idx += 1; fired = True
+        if not fired and idx >= len(stages) and after < reorder:
+            shortfall = max_mos - before
+            if shortfall <= 0:
+                return None
+            return {'month_offset': i, 'nmos_before': before, 'qty': int(shortfall * amc)}
+        running = max(0.0, after)
+    return None
+
+
+def build_purchase_action(row, nmos, amc, min_s):
+    """Action text: Mobilize & initiate purchase request - (18 - NMOS of month before initiation) x AMC = qty.
+    Returns None when everything is OK (no purchase initiation needed)."""
+    def _f(k):
+        v = row.get(k, 0)
+        try: return float(v) if pd.notna(v) else 0.0
+        except Exception: return 0.0
+    ev = project_mobilize_event(nmos, [_f('GIT_MOS'), _f('LC_MOS'), _f('WB_MOS'), _f('TMD_MOS')], min_s, amc)
+    if ev is None:
+        return None
+    month_lbl = (datetime.now().replace(day=1) + pd.DateOffset(months=ev['month_offset'])).strftime('%b-%Y')
+    return (f"Mobilize resource and initiate purchase request (by {month_lbl}) - "
+            f"({MOBILIZE_MAX_MOS:g} - {ev['nmos_before']:.1f}) x {int(float(amc)):,} = {ev['qty']:,} units")
 
 
 def categorize_stock(nmos, material=None):
@@ -2507,9 +2894,7 @@ def compute_action_plan(df_filtered):
         if nmos < 1:
             if has_pipeline(row): action_point, responsible_body = get_pipeline_recommendation(row)
             else:
-                months_needed_stock = max(0, _max_s - tmos)
-                order_qty = int(months_needed_stock * amc) if amc > 0 and months_needed_stock > 0 else 0
-                action_point = f"Mobilize resource and initiate purchase request for {months_needed_stock:.1f} months ({order_qty:,} units)"
+                action_point = build_purchase_action(row, nmos, amc, _min_s) or "No purchase needed - stock is sufficient"
                 responsible_body = "MOH"
             material_problems[material]['problems'].append({
                 'Identified Problem': '🔴 Stock Out', 'Action Point': action_point,
@@ -2520,9 +2905,7 @@ def compute_action_plan(df_filtered):
         elif nmos >= 1 and (risk_of_stock == 'Risk of Stock out' or risk_type == 'Risk of Stock out'):
             if has_pipeline(row): action_point, responsible_body = get_pipeline_recommendation(row)
             else:
-                months_needed_stock = max(0, _max_s - tmos)
-                order_qty = int(months_needed_stock * amc) if amc > 0 and months_needed_stock > 0 else 0
-                action_point = f"Mobilize resource and initiate purchase request for {months_needed_stock:.1f} months ({order_qty:,} units)"
+                action_point = build_purchase_action(row, nmos, amc, _min_s) or "No purchase needed - stock is sufficient"
                 responsible_body = "MOH"
             material_problems[material]['problems'].append({
                 'Identified Problem': '🟡 Risk of Stock Out', 'Action Point': action_point,
@@ -2542,9 +2925,7 @@ def compute_action_plan(df_filtered):
         if 1 <= nmos < _min_s:
             if has_pipeline(row): action_point, responsible_body = get_pipeline_recommendation(row)
             else:
-                months_needed_stock = max(0, _max_s - tmos)
-                order_qty = int(months_needed_stock * amc) if amc > 0 and months_needed_stock > 0 else 0
-                action_point = f"Mobilize resource and initiate purchase request for {months_needed_stock:.1f} months ({order_qty:,} units)"
+                action_point = build_purchase_action(row, nmos, amc, _min_s) or "No purchase needed - stock is sufficient"
                 responsible_body = "MOH"
             material_problems[material]['problems'].append({
                 'Identified Problem': '📉 Below Minimum Stock Level', 'Action Point': action_point,
@@ -2554,9 +2935,7 @@ def compute_action_plan(df_filtered):
             })
 
         if tmos < _max_s:
-            months_needed_stock = _max_s - tmos
-            order_qty = int(months_needed_stock * amc) if amc > 0 and months_needed_stock > 0 else 0
-            action_point = f"Mobilize resource and initiate purchase request for {months_needed_stock:.1f} months ({order_qty:,} units)"
+            action_point = build_purchase_action(row, nmos, amc, _min_s) or "No purchase needed - stock is sufficient"
             responsible_body = "MOH"
             due_date = calculate_due_date_for_pipeline(tmos)
             material_problems[material]['problems'].append({
@@ -2828,6 +3207,21 @@ def render_unified_historical_table(df_filtered, issue_pivot, nsoh_pivot, consum
     </div>
     """, unsafe_allow_html=True)
     st.dataframe(unified_df, width='stretch', hide_index=True)
+
+    with st.expander("ℹ️ Data type key (acronyms & formulas)", expanded=False):
+        st.markdown(
+            "| Data Type | Meaning | Formula |\n"
+            "|---|---|---|\n"
+            "| **NSOH** | National Stock On Hand | Units in stock at month end |\n"
+            "| **AMC** | Average Monthly Consumption | Monthly demand used for planning |\n"
+            "| **NMOS** | National Months Of Stock | NSOH ÷ AMC |\n"
+            "| **Consumption** | Quantity consumed in the month | Previous month NSOH − current NSOH + Received (minimum 0) |\n"
+            "| **Issue** | Quantity issued in the month | Units |\n"
+            "| **A_AMC (3m avg)** | Rolling 3-month Average Monthly Consumption | Average of Issue for the month and 2 prior months (non-zero months only) |\n"
+            "| **AMOS** | Months Of Stock on the A_AMC basis | NSOH ÷ A_AMC |\n"
+            "| **Received** | Quantity received (delivered) in the month | Units |\n"
+            "| **RMOS** | Received Months Of Stock | Received ÷ AMC |\n"
+        )
 
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
@@ -3337,7 +3731,7 @@ def render_unified_historical_table(df_filtered, issue_pivot, nsoh_pivot, consum
 def render_supply_planning_exercise(df_filtered, supply_df, supply_plan, ordered_materials_tuple, sheet_name, action_df):
     st.markdown(f"""
     <div class="custom-card">
-        <h3 style='font-size: 24px; font-weight: bold; margin-bottom: 10px;'>📦 {sheet_name if sheet_name != 'All' else 'All Programs'} - System Generated Action Plan</h3>
+        <h3 style='font-size: 24px; font-weight: bold; margin-bottom: 10px;'>📦 {sheet_name if sheet_name != 'All' else 'All Programs'} - System Action Plan</h3>
         <p style='color: #666; margin-bottom: 0;'>Automated supply planning based on stock levels and consumption</p>
     </div>
     """, unsafe_allow_html=True)
@@ -3657,7 +4051,7 @@ def render_action_plan_graph(df_filtered, material_problems, action_df, nsoh_piv
 def render_system_generated_action_plan(action_df, material_problems, sheet_name):
     st.markdown(f"""
     <div class="custom-card">
-        <h3 style='font-size: 20px; font-weight: bold; margin-bottom: 10px;'>📝 {sheet_name if sheet_name != 'All' else 'All Programs'} - System Generated Action Plan</h3>
+        <h3 style='font-size: 20px; font-weight: bold; margin-bottom: 10px;'>📝 {sheet_name if sheet_name != 'All' else 'All Programs'} - System Action Plan</h3>
         <p style='color: #666; margin-bottom: 0;'>Automated action items based on stock analysis</p>
     </div>
     """, unsafe_allow_html=True)
@@ -3880,7 +4274,7 @@ def render_system_generated_action_plan(action_df, material_problems, sheet_name
                 f'<td class="col-action">{action}</td>'
                 f'<td class="col-responsible">{responsible}</td>'
                 f'<td class="col-date">{due_date}</td>'
-                f'<td class="col-status">{urgency}</td>'
+                f'<td class="col-status">{_urgency_badge_html(urgency)}</td>'
                 f'</tr>'
             )
 
@@ -4245,7 +4639,24 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
         # TMOS = USABLE NMOS + PMOS   (computed here so it always matches the card)
         tmos = round(usable_nmos_val + pmos, 2)
 
+        def _pipeline_line(stage):
+            # "<PO>-<Qty> (<MOS>)-<STAGE>"  e.g. PO123-5,000 (1.5)-GIT
+            po = row.get(f'{stage}_PO', '')
+            po = '' if (po is None or (isinstance(po, float) and pd.isna(po)) or str(po).strip().lower() in ('nan', 'none')) else str(po).strip()
+            po = re.sub(r'^(\d+)\.0+$', r'\1', po)   # PO numbers are text, not numbers: 11761.0 -> 11761
+            qty = pd.to_numeric(row.get(f'{stage}_Qty', 0), errors='coerce')
+            mos = pd.to_numeric(row.get(f'{stage}_MOS', 0), errors='coerce')
+            qty = 0 if pd.isna(qty) else qty
+            mos = 0 if pd.isna(mos) else mos
+            if not po and qty <= 0 and mos <= 0:
+                return None
+            return f"{po or '-'}-{int(qty):,} ({mos:.2f})-{stage}"
+
+        _pipe_parts = [x for x in (_pipeline_line(_st) for _st in ('GIT', 'LC', 'WB', 'TMD')) if x]
+        pipeline_text = "; ".join(_pipe_parts) if _pipe_parts else "None"
+
         return {
+            'pipeline': pipeline_text,
             'nsoh': f"{int(nsoh):,}" if nsoh > 0 else "0",
             'amc': f"{int(amc):,}" if amc > 0 else "N/A",
             'pmos': round(pmos, 2),
@@ -4487,7 +4898,7 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                             if fire_stage:
                                 stage, stage_mos, stage_po = pipeline_queue[pipeline_idx]
                                 pipeline_idx += 1
-                                y_marker = float(_min_s) if stage != 'Mobilize' else float(_reorder_pt)
+                                y_marker = float(_min_s)
                                 trigger_events.append({
                                     'x_exact': x_trigger,
                                     'y_marker': y_marker,
@@ -4504,18 +4915,20 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                                 nmos_after_depletion += stage_mos
                                 triggered_this_month = True
 
-                        if not triggered_this_month and pipeline_idx >= len(pipeline_queue) and nmos_after_depletion < _min_s:
+                        if not triggered_this_month and pipeline_idx >= len(pipeline_queue) and nmos_after_depletion < _reorder_pt:
                             already_mobilized = any(ev['stage'] == 'Mobilize' for ev in trigger_events)
-                            if not already_mobilized:
-                                if nmos_before_depletion < _min_s:
+                            # qty = (max - NMOS of the month just before initiation) x AMC.
+                            # Everything OK (that NMOS already at/above max, or no AMC) -> no purchase request
+                            if not already_mobilized and (MOBILIZE_MAX_MOS - nmos_before_depletion) > 0 and amc_value > 0:
+                                if nmos_before_depletion < _reorder_pt:
                                     x_trigger = current_x_idx - 0.5
                                     crossing_threshold = nmos_before_depletion
                                 else:
                                     denom = nmos_before_depletion - nmos_after_depletion
-                                    t_frac = (nmos_before_depletion - float(_min_s)) / denom if denom > 0 else 0.5
+                                    t_frac = (nmos_before_depletion - float(_reorder_pt)) / denom if denom > 0 else 0.5
                                     x_trigger = (current_x_idx - 1) + t_frac
-                                    crossing_threshold = float(_min_s)
-                                shortfall = float(_max_s - _min_s)
+                                    crossing_threshold = float(_reorder_pt)
+                                shortfall = float(MOBILIZE_MAX_MOS - nmos_before_depletion)
                                 qty = int(shortfall * amc_value) if amc_value > 0 else 0
                                 trigger_events.append({
                                     'x_exact': x_trigger,
@@ -4527,11 +4940,12 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                                     'stage_po': '',
                                     'nmos_before': nmos_before_depletion,
                                     'nmos_at_trigger': crossing_threshold,
-                                    'nmos_after': nmos_after_depletion + shortfall,
+                                    'nmos_after': float(MOBILIZE_MAX_MOS),
                                     'qty': qty,
                                     'is_current_month': False,
                                 })
-                                nmos_after_depletion += shortfall
+                                # purchase brings NMOS back up to the max stock level (18)
+                                nmos_after_depletion = float(MOBILIZE_MAX_MOS)
 
                         running_nmos = max(0.0, nmos_after_depletion)
                         projected_nmos_line.append(running_nmos)
@@ -4629,7 +5043,7 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                             month_curr = ev.get('month_curr', '')
                             if stage == 'Mobilize':
                                 rec_text = (f"Mobilize & initiate new purchase — "
-                                            f"({_max_s} − {_min_s}) × {int(amc_value):,} = {ev['qty']:,} units")
+                                            f"({MOBILIZE_MAX_MOS:g} − {ev['nmos_before']:.1f}) × {int(amc_value):,} = {ev['qty']:,} units")
                                 stage_label = "🟠 Mobilize & Initiate"
                             else:
                                 po_s = str(ev['stage_po']).strip() if ev['stage_po'] is not None else ''
@@ -4656,9 +5070,10 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                                             line=dict(width=2, color='white')),
                                 showlegend=False, hoverinfo='skip'
                             ))
-                            if ev.get('nmos_at_trigger') == float(_min_s):
+                            _diamond_y = float(_reorder_pt) if stage == 'Mobilize' else float(_min_s)
+                            if ev.get('nmos_at_trigger') == _diamond_y:
                                 fig.add_trace(go.Scatter(
-                                    x=[x_draw], y=[float(_min_s)], mode='markers',
+                                    x=[x_draw], y=[_diamond_y], mode='markers',
                                     marker=dict(size=9, color='white', symbol='diamond',
                                                 line=dict(width=2, color=color)),
                                     showlegend=False, hoverinfo='skip'))
@@ -4690,14 +5105,30 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                     chart_left = -0.5
                     inner_chart_width = max(1100, int((chart_right - chart_left) * 80))
 
+                    # ---- legend row under the title: NMOS and each pipeline MOS, coloured to match the chart ----
+                    def _key(c, label, val):
+                        return (f'<span style="color:{c}"><b>━━ {label}</b></span>'
+                                f'<b>: {val:.2f}m</b>')
+                    _top_items = [_key('#8B0000', 'NMOS', current_display_nmos)]
+                    for _lbl, _val, _skey in (("GIT_MOS", git_mos, 'GIT'), ("LC_MOS", lc_mos, 'LC'),
+                                              ("WB_MOS", wb_mos, 'WB'), ("TMD_MOS", tmd_mos, 'TMD')):
+                        if _val and _val > 0:      # zero pipeline stages are not shown
+                            _top_items.append(_key(stage_colors[_skey], _lbl, _val))
+                    _top_txt = "      ".join(_top_items)
+                    fig.add_annotation(
+                        xref='paper', yref='paper', x=0, y=1, yshift=28,
+                        xanchor='left', yanchor='top', showarrow=False,
+                        text=_top_txt, align='left', font=dict(size=14, color='#222'))
+
                     fig.update_layout(
                         title=dict(text=f"NMOS Trend — {selected_material[:60]}",
-                                   font=dict(size=15, color='#1a5276')),
+                                   font=dict(size=15, color='#1a5276'),
+                                   x=0.01, xref='container', xanchor='left',
+                                   y=0.975, yref='container', yanchor='top'),
                         xaxis_title='Month', yaxis_title='Months of Stock (NMOS)',
-                        height=520, width=inner_chart_width,
-                        margin=dict(l=70, r=140, t=60, b=90),
-                        legend=dict(orientation='h', yanchor='bottom', y=1.02,
-                                    xanchor='center', x=0.5, font=dict(size=11)),
+                        height=540, width=inner_chart_width,
+                        margin=dict(l=70, r=140, t=90, b=100),
+                        showlegend=False,   # replaced by the HTML strips above / below the chart
                         hovermode='closest', dragmode=False,
                         xaxis=dict(showgrid=False, showline=True, tickmode='array',
                                    tickvals=tick_vals, ticktext=tick_text, tickangle=45,
@@ -4742,6 +5173,7 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                         key=f"nmos_chart_{selected_material}_{hist_count}"
                     )
                     st.markdown('</div>', unsafe_allow_html=True)
+
                     st.markdown("---")
                 else:
                     st.info("No historical data available.")
@@ -4768,10 +5200,11 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                     [("Expiry_MOS", base_info["exp_mos"], False)],
                     [("Lost MOS", f'{base_info["lost_mos"]:.2f}', True),
                      ("NMOS", f'{base_info["nmos"]:.2f}', False),
-                     ("PMOS", f'{base_info["pmos"]:.2f}', False),
-                     ("TMOS", f'{base_info["tmos"]:.2f}', False)],
-                    [("Stock Status", base_info["stock_status"], False),
+                     ("Stock Status", base_info["stock_status"], False)],
+                    [("PMOS", f'{base_info["pmos"]:.2f}', False),
+                     ("TMOS", f'{base_info["tmos"]:.2f}', False),
                      ("Risk Type", base_info["risk_type"], False)],
+                    [("Pipeline", base_info["pipeline"], False)],
                     [("Status", base_info["status"], False)],
                     [("PO_MOS", base_info["po_mos"], False)],
                 ],
@@ -5076,9 +5509,15 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
 
             with col_due:
                 st.markdown('<p style="font-weight: bold; color: black; font-size: 15px; margin-bottom: 5px;">Due Date</p>', unsafe_allow_html=True)
+                _today_d = datetime.now().date()
+                # No back planning: earliest selectable date is today. When editing a record that
+                # already has an older due date, that saved date stays selectable so the widget
+                # does not crash (a changed date is still checked on save).
+                _due_min = min(_today_d, _due_default_for_picker) if _due_default_for_picker else _today_d
                 due_date_obj = st.date_input(
                     "",
                     value=_due_default_for_picker,
+                    min_value=_due_min,
                     key=f"ap_due_date_picker_{locked_material}_{'edit' if is_editing else 'add'}",
                     label_visibility="collapsed",
                     format="YYYY-MM-DD"
@@ -5127,6 +5566,9 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                     st.warning("Please select a Status.")
                 elif not due_date:
                     st.warning("Please select a Due Date.")
+                elif (due_date_obj < datetime.now().date()
+                      and due_date_obj != _due_default_for_picker):
+                    st.warning("Due Date cannot be in the past. Please select today or a later date.")
                 elif status in ("Completed", "Partially Completed") and not completion_date:
                     st.warning("Please select a Completion Date (required when Status = Completed or Partially Completed).")
                 elif identified_problem and action_point and due_date:
@@ -5407,6 +5849,7 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
 
                         t_icon, t_label = compute_timeliness(status, due_raw, completion_raw)
                         timeliness_html = f'{t_icon} {t_label}'
+                        criticality = compute_criticality(urgency, t_label, status)
 
                         cell_map = {
                             'Material':           f'<td class="col-material"><strong>{material}</strong></td>',
@@ -5421,10 +5864,11 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                             'Action Point':       f'<td class="col-action">{action}</td>',
                             'Responsible Body':   f'<td class="col-responsible">{resp}</td>',
                             'Due Date':           f'<td class="col-date">{due}</td>',
-                            'Level of Urgency':   f'<td class="col-status">{urgency}</td>',
+                            'Level of Urgency':   f'<td class="col-status">{_urgency_badge_html(urgency)}</td>',
                             'Completion Date':    f'<td class="col-date">{completion_display}</td>',
                             'Status':             f'<td class="col-status">{status}</td>',
                             'Timeliness':         f'<td class="col-status">{timeliness_html}</td>',
+                            'Criticality':        f'<td class="col-status">{_criticality_badge_html(criticality)}</td>',
                         }
                         row_cells = "".join(cell_map[c] for c in cols if c in cell_map)
                         rows_html_parts.append(f'<tr>{row_cells}</tr>')
@@ -5477,8 +5921,8 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                             cols = ['Material', 'NSOH', 'AMC', 'PMOS', 'NMOS', 'TMOS',
                                     'Purchase Order', 'Order Quantity', 'Identified Problem',
                                     'Action Point', 'Responsible Body', 'Due Date', 'Level of Urgency',
-                                    'Completion Date', 'Status', 'Timeliness']
-                            cols = [c for c in cols if c in quarter_df.columns or c in ('Timeliness', 'Completion Date', 'Level of Urgency')]
+                                    'Completion Date', 'Status', 'Timeliness', 'Criticality']
+                            cols = [c for c in cols if c in quarter_df.columns or c in ('Timeliness', 'Completion Date', 'Level of Urgency', 'Criticality')]
                             table_html = build_expert_html_table(quarter_df, cols)
                             st.markdown(table_html, unsafe_allow_html=True)
                             st.markdown("---")
@@ -5495,11 +5939,13 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                                     row.get('Due Date', ''),
                                     row.get('Completion Date', '')
                                 )
+                                _crit = compute_criticality(_urg, t_label, status)
                                 chips = [
                                     ('👤', 'Responsible', row.get('Responsible Body', '')),
                                     ('📅', 'Due', due_display),
                                     ('🚦', 'Urgency', _urg),
                                     ('⏱️', 'Timeliness', f'{t_icon} {t_label}'),
+                                    ('🎯', 'Criticality', _crit),
                                 ]
                                 if completion_display:
                                     chips.append(('✅', 'Completed', completion_display))
@@ -5526,8 +5972,8 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                         cols = ['Material', 'NSOH', 'AMC', 'PMOS', 'NMOS', 'TMOS',
                                 'Purchase Order', 'Order Quantity', 'Identified Problem',
                                 'Action Point', 'Responsible Body', 'Due Date', 'Level of Urgency',
-                                'Completion Date', 'Status', 'Timeliness']
-                        cols = [c for c in cols if c in filtered_df.columns or c in ('Timeliness', 'Completion Date', 'Level of Urgency')]
+                                'Completion Date', 'Status', 'Timeliness', 'Criticality']
+                        cols = [c for c in cols if c in filtered_df.columns or c in ('Timeliness', 'Completion Date', 'Level of Urgency', 'Criticality')]
                         table_html = build_expert_html_table(filtered_df, cols)
                         st.markdown(table_html, unsafe_allow_html=True)
                     else:
@@ -5542,11 +5988,13 @@ def render_expert_action_plan_with_status(df_filtered, material_problems, action
                                 row.get('Due Date', ''),
                                 row.get('Completion Date', '')
                             )
+                            _crit2 = compute_criticality(_urg2, t_label, status)
                             chips2 = [
                                 ('👤', 'Responsible', row.get('Responsible Body', '')),
                                 ('📅', 'Due', due_display),
                                 ('🚦', 'Urgency', _urg2),
                                 ('⏱️', 'Timeliness', f'{t_icon} {t_label}'),
+                                ('🎯', 'Criticality', _crit2),
                             ]
                             if completion_display:
                                 chips2.append(('✅', 'Completed', completion_display))
@@ -5633,33 +6081,97 @@ _PPT_ACTION_PLAN_COLS = [
 ]
 
 
-def build_action_plan_pptx(df, program_title="All Programs"):
-    """Action Plan Follow Up table as a PowerPoint (.pptx) file, returned as bytes.
-    Responsible Body, Due Date and Level of Urgency are intentionally excluded.
-    Long tables are split over several slides."""
+# Expert Action Plan deck: Material ... Level of Urgency
+_PPT_EXPERT_PLAN_COLS = [
+    ('Material', 'Material', 1.55),
+    ('NMOS', 'NMOS', 0.65),
+    ('Purchase Order', 'Purchase Order', 1.0),
+    ('Order Quantity', 'Order Qty', 0.85),
+    ('Identified Problem', 'Identified Problem', 2.2),
+    ('Action Point', 'Action Point', 2.2),
+    ('Responsible Body', 'Responsible Body', 1.2),
+    ('Due Date', 'Due Date', 1.0),
+    ('Level of Urgency', 'Level of Urgency', 0.9),
+]
+
+
+def _ensure_pptx():
+    """True when python-pptx is importable. If missing, try a one-off `pip install python-pptx`
+    into the running environment (works on most self-hosted setups; on hosted platforms the
+    package must be listed in requirements.txt instead)."""
+    try:
+        import pptx  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    try:
+        import subprocess, sys, importlib
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "python-pptx"],
+                       check=True, timeout=180, capture_output=True)
+        importlib.invalidate_caches()
+        import pptx  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _set_cell_borders(cell, color="000000", width_pt=0.5):
+    """Draw a border on all four sides of a table cell (python-pptx has no API for this).
+    The <a:ln*> elements must come before the fill inside <a:tcPr>."""
+    from pptx.oxml.ns import qn
+    from lxml import etree
+    tcPr = cell._tc.get_or_add_tcPr()
+    for tag in ('a:lnL', 'a:lnR', 'a:lnT', 'a:lnB'):
+        for old_ln in tcPr.findall(qn(tag)):
+            tcPr.remove(old_ln)
+    for idx, tag in enumerate(('a:lnL', 'a:lnR', 'a:lnT', 'a:lnB')):
+        ln = etree.SubElement(tcPr, qn(tag), w=str(int(width_pt * 12700)), cap='flat', cmpd='sng', algn='ctr')
+        solid = etree.SubElement(ln, qn('a:solidFill'))
+        etree.SubElement(solid, qn('a:srgbClr'), val=color)
+        etree.SubElement(ln, qn('a:prstDash'), val='solid')
+        tcPr.remove(ln)
+        tcPr.insert(idx, ln)
+
+
+def build_action_plan_pptx(df, program_title="All Programs", col_spec=None, deck_title="Update Action Plan",
+                           urgency_row_color=False, timeliness_cell_color=False):
+    """Action Plan Dashboard table as a PowerPoint (.pptx) file, returned as bytes.
+    Long tables are split over several slides.
+
+    urgency_row_color   – when True, each data row's background is tinted by its
+                          Level of Urgency value (High=red, Medium=amber, Low=teal).
+    timeliness_cell_color – when True, each Timeliness cell is coloured
+                          (On Time=green, Late=amber, Overdue=red, Not Yet Due=blue).
+    """
     from pptx import Presentation
     from pptx.util import Inches, Pt
     from pptx.dml.color import RGBColor
     from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 
-    cols = [(k, lbl, w) for k, lbl, w in _PPT_ACTION_PLAN_COLS if k in df.columns]
-    data = clean_dataframe_for_excel(df[[k for k, _, _ in cols]].copy()).fillna("")
+    cols = [(k, lbl, w) for k, lbl, w in (col_spec or _PPT_ACTION_PLAN_COLS) if k in df.columns]
+    # Keep urgency column in source data for row colouring even if not displayed
+    extra_cols = []
+    if urgency_row_color and 'Level of Urgency' not in [k for k, _, _ in cols]:
+        extra_cols = ['Level of Urgency']
+    src_keys = [k for k, _, _ in cols] + [c for c in extra_cols if c in df.columns]
+    data = clean_dataframe_for_excel(df[src_keys].copy()).fillna("")
 
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     blank = prs.slide_layouts[6]
 
-    margin, top, bottom = 0.4, 1.0, 0.35
+    # Use the whole slide: thin margins, compact title, table anchored top-left.
+    margin, title_top, title_h, top, bottom = 0.2, 0.1, 0.4, 0.55, 0.15
     avail_h = 7.5 - top - bottom
     total_w = 13.333 - 2 * margin
     scale = total_w / sum(w for _, _, w in cols)
     widths = [w * scale for _, _, w in cols]
-    font_pt, line_h, pad_h, header_h = 10, 0.17, 0.12, 0.4
+    font_pt, line_h, pad_h, header_h = 14, 0.225, 0.10, 0.34
 
     def row_height(values):
         lines = 1
         for v, w in zip(values, widths):
-            chars_per_line = max(4, int(w * 13.5))
+            chars_per_line = max(4, int(w * 9.6))
             n = sum(max(1, -(-len(part) // chars_per_line)) for part in str(v).split("\n"))
             lines = max(lines, n)
         return lines * line_h + pad_h
@@ -5686,28 +6198,31 @@ def build_action_plan_pptx(df, program_title="All Programs"):
         p = tf.paragraphs[0]
         run = p.add_run()
         run.text = str(text)
-        run.font.size, run.font.bold, run.font.name = Pt(font_pt), bold, "Calibri"
+        run.font.size, run.font.bold, run.font.name = Pt(font_pt), bold, "Times New Roman"
         run.font.color.rgb = color
-        p.alignment = PP_ALIGN.CENTER if center else PP_ALIGN.LEFT
-        cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+        p.alignment = PP_ALIGN.LEFT          # everything left-aligned
+        cell.vertical_anchor = MSO_ANCHOR.TOP  # and top-aligned
         cell.margin_left = cell.margin_right = Inches(0.05)
         cell.margin_top = cell.margin_bottom = Inches(0.03)
         if fill is not None:
             cell.fill.solid()
             cell.fill.fore_color.rgb = fill
+        _set_cell_borders(cell)
 
     centered = {'NMOS', 'Purchase Order', 'Order Quantity', 'Status', 'Timeliness',
-                'Current NMOS', 'Current PMOS', 'Current TMOS'}
+                'Current NMOS', 'Current PMOS', 'Current TMOS', 'Due Date', 'Level of Urgency'}
 
     for pi, idxs in enumerate(pages, start=1):
         slide = prs.slides.add_slide(blank)
-        tb = slide.shapes.add_textbox(Inches(margin), Inches(0.3), Inches(total_w), Inches(0.6))
+        tb = slide.shapes.add_textbox(Inches(margin), Inches(title_top), Inches(total_w), Inches(title_h))
         tf = tb.text_frame
         tf.word_wrap = True
+        tf.margin_left = tf.margin_top = tf.margin_bottom = 0
+        tf.paragraphs[0].alignment = PP_ALIGN.LEFT
         r = tf.paragraphs[0].add_run()
         suffix = f" ({pi}/{len(pages)})" if len(pages) > 1 else ""
-        r.text = f"Action Plan Follow Up - {program_title}{suffix}"
-        r.font.size, r.font.bold, r.font.name, r.font.color.rgb = Pt(26), True, "Calibri", NAVY
+        r.text = f"{deck_title} - {program_title}{suffix}"
+        r.font.size, r.font.bold, r.font.name, r.font.color.rgb = Pt(20), True, "Times New Roman", NAVY
 
         n_rows = len(idxs) + 1
         tbl_h = header_h + sum(heights[i] for i in idxs)
@@ -5721,14 +6236,1309 @@ def build_action_plan_pptx(df, program_title="All Programs"):
             style(table.cell(0, j), lbl, bold=True, color=RGBColor(0xFF, 0xFF, 0xFF), fill=NAVY, center=True)
         for ri, i in enumerate(idxs, start=1):
             table.rows[ri].height = Inches(heights[i])
-            fill = LIGHT if ri % 2 == 0 else RGBColor(0xFF, 0xFF, 0xFF)
+
+            stripe_fill = LIGHT if ri % 2 == 0 else RGBColor(0xFF, 0xFF, 0xFF)
+
             for j, (k, _, _) in enumerate(cols):
-                style(table.cell(ri, j), data.iloc[i][k], bold=(k == 'Material'),
-                      fill=fill, center=(k in centered))
+                cell_text_color = DARK
+                cell_fill = stripe_fill
+
+                # --- Level of Urgency cell: colored text only (Expert PPT) ---
+                if urgency_row_color and k == 'Level of Urgency':
+                    urg_val = str(data.iloc[i][k]).strip().lower()
+                    _urg_colors = {
+                        'high':   RGBColor(0xC0, 0x00, 0x00),   # bold red
+                        'medium': RGBColor(0xB8, 0x6E, 0x00),   # amber/orange
+                        'low':    RGBColor(0x0C, 0x60, 0x40),   # dark green
+                    }
+                    cell_text_color = _urg_colors.get(urg_val, DARK)
+                    style(table.cell(ri, j), data.iloc[i][k], bold=True,
+                          color=cell_text_color, fill=cell_fill, center=(k in centered))
+
+                # --- Timeliness cell: colored text only (Update PPT) ---
+                elif timeliness_cell_color and k == 'Timeliness':
+                    tim_val = str(data.iloc[i][k]).strip().lower()
+                    _tim_colors = {
+                        'on time':     RGBColor(0x28, 0xA7, 0x45),  # green
+                        'late':        RGBColor(0xB8, 0x6E, 0x00),  # amber
+                        'overdue':     RGBColor(0xC0, 0x00, 0x00),  # red
+                        'not yet due': RGBColor(0x2E, 0x86, 0xC1),  # blue
+                    }
+                    cell_text_color = _tim_colors.get(tim_val, DARK)
+                    style(table.cell(ri, j), data.iloc[i][k], bold=True,
+                          color=cell_text_color, fill=cell_fill, center=(k in centered))
+
+                else:
+                    style(table.cell(ri, j), data.iloc[i][k], bold=(k == 'Material'),
+                          color=cell_text_color, fill=cell_fill, center=(k in centered))
 
     buf = BytesIO()
     prs.save(buf)
     return buf.getvalue()
+
+
+_FOLLOWUP_XLSX_FONT = "Times New Roman"
+
+
+def build_followup_xlsx(df, program_title="All Programs", period_label=""):
+    """Action Plan Dashboard table as a smart, Times New Roman Excel workbook (bytes).
+
+    Sheet 1 - Title row + Excel Table (filters, banded rows, frozen header), real dates and numbers,
+              dropdown validation on Status / Urgency, colour rules on Status / Timeliness /
+              Urgency, live 'Days to Due' formula and overdue highlighting.
+    Sheet 2 - Summary with live COUNTIF formulas that follow the data sheet.
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.formatting.rule import FormulaRule, DataBarRule
+
+    FN = _FOLLOWUP_XLSX_FONT
+
+    def _clean(v):
+        if v is None:
+            return ""
+        try:
+            if isinstance(v, float) and pd.isna(v):
+                return ""
+        except Exception:
+            pass
+        s_ = str(v).strip()
+        return "" if s_.lower() in ("nan", "none", "nat", "null") else s_
+
+    def _to_date(v):
+        s_ = _clean(v)
+        if not s_:
+            return None
+        d = _parse_any_date(s_)
+        if d is None:
+            try:
+                d = pd.to_datetime(s_).date()
+            except Exception:
+                d = None
+        return d
+
+    def _to_num(v):
+        s_ = _clean(v)
+        if not s_ or s_.upper() == "N/A":
+            return "N/A" if s_.upper() == "N/A" else ""
+        try:
+            return float(s_.replace(",", ""))
+        except Exception:
+            return s_
+
+    # (header, kind, width)  - same order as the on-screen table, plus Completion Date and Days to Due
+    spec = [
+        ("Material", "text", 30), ("NMOS", "num", 9), ("Purchase Order", "text", 16),
+        ("Order Quantity", "num", 12), ("Identified Problem", "wrap", 40), ("Action Point", "wrap", 40),
+        ("Responsible Body", "wrap", 22), ("Due Date", "date", 13), ("Completion Date", "date", 15),
+        ("Level of Urgency", "center", 12), ("Status", "center", 18), ("Timeliness", "center", 13),
+        ("Days to Due", "formula", 11), ("Current NMOS", "num", 12), ("Current PMOS", "num", 12),
+        ("Current TMOS", "num", 12),
+    ]
+    headers = [h for h, _, _ in spec]
+    col_of = {h: i + 1 for i, h in enumerate(headers)}
+    L = {h: get_column_letter(i) for h, i in col_of.items()}
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "AP Dashboard"
+    ws.sheet_view.showGridLines = False
+
+    navy, blue = "1A5276", "2E86C1"
+    thin = Side(style="thin", color="BFC9D1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    n_cols = len(headers)
+    last_col = get_column_letter(n_cols)
+
+    # ---- title block
+    ws.merge_cells(f"A1:{last_col}1")
+    ws["A1"] = "AP Dashboard - " + str(program_title) + (f" ({period_label})" if period_label else "")
+    ws["A1"].font = Font(name=FN, size=18, bold=True, color="FFFFFF")
+    ws["A1"].fill = PatternFill("solid", fgColor=navy)
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    ws.row_dimensions[1].height = 32
+    hdr_row = 2
+    first = hdr_row + 1
+
+    # ---- header
+    for h, i in col_of.items():
+        c = ws.cell(row=hdr_row, column=i, value=h)
+        c.font = Font(name=FN, size=11, bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor=blue)
+        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        c.border = border
+    ws.row_dimensions[hdr_row].height = 30
+
+    # ---- body
+    rows = df.to_dict("records")
+    for r_i, rec in enumerate(rows):
+        r = first + r_i
+        status = _clean(rec.get("Status")) or "Pending"
+        vals = {
+            "Material": _clean(rec.get("Material")),
+            "NMOS": _to_num(rec.get("NMOS")),
+            "Purchase Order": _clean(rec.get("Purchase Order")),
+            "Order Quantity": _to_num(rec.get("Order Quantity")),
+            "Identified Problem": _clean(rec.get("Identified Problem")),
+            "Action Point": _clean(rec.get("Action Point")),
+            "Responsible Body": _clean(rec.get("Responsible Body")),
+            "Due Date": _to_date(rec.get("Due Date")),
+            "Completion Date": _to_date(rec.get("Completion Date")),
+            "Level of Urgency": _clean(rec.get("Level of Urgency")).title(),
+            "Status": status,
+            "Timeliness": _clean(rec.get("Timeliness")),
+            "Current NMOS": _to_num(rec.get("Current NMOS")),
+            "Current PMOS": _to_num(rec.get("Current PMOS")),
+            "Current TMOS": _to_num(rec.get("Current TMOS")),
+        }
+        due_ref, st_ref = f"{L['Due Date']}{r}", f"{L['Status']}{r}"
+        vals["Days to Due"] = (f'=IF(OR({st_ref}="Completed",{st_ref}="Partially Completed",{due_ref}=""),"",'
+                               f'{due_ref}-TODAY())')
+        for h, kind, _w in spec:
+            c = ws.cell(row=r, column=col_of[h], value=vals[h])
+            c.font = Font(name=FN, size=11, bold=(h == "Material"))
+            c.border = border
+            if kind == "wrap":
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+            elif kind == "date":
+                c.number_format = "dd-mmm-yyyy"
+                c.alignment = Alignment(horizontal="center", vertical="top")
+            elif kind == "num":
+                if isinstance(vals[h], float):
+                    c.number_format = "#,##0.00" if h != "Order Quantity" else "#,##0"
+                c.alignment = Alignment(horizontal="center", vertical="top")
+            elif kind == "formula":
+                c.number_format = '0;[Red]-0;0'
+                c.alignment = Alignment(horizontal="center", vertical="top")
+            elif kind == "center":
+                c.alignment = Alignment(horizontal="center", vertical="top")
+            else:
+                c.alignment = Alignment(vertical="top", wrap_text=(h == "Material"))
+        # row height heuristic for wrapped text
+        longest = max(len(str(vals["Identified Problem"])), len(str(vals["Action Point"])))
+        ws.row_dimensions[r].height = max(20, min(150, 15 * (longest // 42 + 1)))
+
+    last = first + max(len(rows), 1) - 1
+
+    for h, _k, w in spec:
+        ws.column_dimensions[L[h]].width = w
+
+    # ---- Excel table (filter buttons, banding)
+    tbl = Table(displayName="ActionPlanDashboard", ref=f"A{hdr_row}:{last_col}{last}")
+    tbl.tableStyleInfo = TableStyleInfo(name="TableStyleLight9", showRowStripes=True,
+                                        showFirstColumn=False, showLastColumn=False)
+    ws.add_table(tbl)
+    ws.freeze_panes = ws.cell(row=first, column=col_of["Material"] + 1)
+
+    # ---- dropdowns
+    rng = lambda h: f"{L[h]}{first}:{L[h]}{last}"
+    dv_status = DataValidation(type="list", allow_blank=True, showErrorMessage=False,
+                               formula1='"Pending,Initiated,Ongoing,Partially Completed,Completed"')
+    dv_urg = DataValidation(type="list", allow_blank=True, showErrorMessage=False,
+                            formula1='"High,Medium,Low"')
+    ws.add_data_validation(dv_status)
+    ws.add_data_validation(dv_urg)
+    dv_status.add(rng("Status"))
+    dv_urg.add(rng("Level of Urgency"))
+
+    # ---- colour rules (Status / Timeliness / Urgency / overdue dates)
+    def rule(h, text, fill, font_color="FFFFFF"):
+        top = f"{L[h]}{first}"
+        ws.conditional_formatting.add(
+            rng(h),
+            FormulaRule(formula=[f'{top}="{text}"'],
+                        fill=PatternFill("solid", bgColor=fill, fgColor=fill),
+                        font=Font(name=FN, bold=True, color=font_color)))
+
+    for t, col, fc in [("Completed", "28A745", "FFFFFF"), ("Ongoing", "2E86C1", "FFFFFF"),
+                       ("Partially Completed", "17A2B8", "FFFFFF"), ("Pending", "FFC107", "333333"),
+                       ("Initiated", "6F42C1", "FFFFFF")]:
+        rule("Status", t, col, fc)
+    for t, col, fc in [("On Time", "28A745", "FFFFFF"), ("Late", "FCC419", "333333"),
+                       ("Overdue", "DC3545", "FFFFFF"), ("Not Yet Due", "2E86C1", "FFFFFF")]:
+        rule("Timeliness", t, col, fc)
+    for t, col, fc in [("High", "DC3545", "FFFFFF"), ("Medium", "FCC419", "333333"), ("Low", "1971C2", "FFFFFF")]:
+        rule("Level of Urgency", t, col, fc)
+    dd = f"{L['Days to Due']}{first}"
+    ws.conditional_formatting.add(
+        rng("Days to Due"),
+        FormulaRule(formula=[f'AND(ISNUMBER({dd}),{dd}<0)'],
+                    font=Font(name=FN, bold=True, color="DC3545")))
+    ws.conditional_formatting.add(
+        rng("Due Date"),
+        FormulaRule(formula=[f'AND(ISNUMBER(${L["Days to Due"]}{first}),${L["Days to Due"]}{first}<0)'],
+                    font=Font(name=FN, bold=True, color="DC3545")))
+
+    # ---- print setup
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = f"{hdr_row}:{hdr_row}"
+    ws.oddFooter.center.text = "Page &P of &N"
+
+    # ================= Summary sheet (live formulas)
+    sm = wb.create_sheet("Summary")
+    sm.sheet_view.showGridLines = False
+    sm.column_dimensions["A"].width = 26
+    sm.column_dimensions["B"].width = 12
+    sm.column_dimensions["C"].width = 14
+    sm.merge_cells("A1:C1")
+    sm["A1"] = f"Summary - {program_title}"
+    sm["A1"].font = Font(name=FN, size=16, bold=True, color="FFFFFF")
+    sm["A1"].fill = PatternFill("solid", fgColor=navy)
+    sm["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    sm.row_dimensions[1].height = 28
+
+    sheet_ref = "'AP Dashboard'!"
+    total_cell = None
+    row = 3
+
+    def block(title, header_key, items):
+        nonlocal row
+        sm.cell(row=row, column=1, value=title).font = Font(name=FN, size=12, bold=True, color="FFFFFF")
+        for ci in (1, 2, 3):
+            sm.cell(row=row, column=ci).fill = PatternFill("solid", fgColor=blue)
+        sm.cell(row=row, column=2, value="Count").font = Font(name=FN, bold=True, color="FFFFFF")
+        sm.cell(row=row, column=3, value="% of total").font = Font(name=FN, bold=True, color="FFFFFF")
+        sm.cell(row=row, column=2).alignment = Alignment(horizontal="center")
+        sm.cell(row=row, column=3).alignment = Alignment(horizontal="center")
+        row += 1
+        start = row
+        data_rng = f"{sheet_ref}${L[header_key]}${first}:${L[header_key]}${last}"
+        for it in items:
+            a = sm.cell(row=row, column=1, value=it)
+            b = sm.cell(row=row, column=2, value=f'=COUNTIF({data_rng},A{row})')
+            c = sm.cell(row=row, column=3, value=f'=IF(SUM($B${start}:$B${start + len(items) - 1})=0,0,B{row}/SUM($B${start}:$B${start + len(items) - 1}))')
+            c.number_format = "0%"
+            for cell in (a, b, c):
+                cell.font = Font(name=FN, size=11)
+                cell.border = border
+            b.alignment = Alignment(horizontal="center")
+            c.alignment = Alignment(horizontal="center")
+            row += 1
+        sm.conditional_formatting.add(f"B{start}:B{row - 1}", DataBarRule(
+            start_type="num", start_value=0, end_type="max", color="2E86C1", showValue=True))
+        row += 1
+
+    block("Status", "Status", ["Completed", "Partially Completed", "Ongoing", "Pending", "Initiated"])
+    block("Timeliness", "Timeliness", ["On Time", "Late", "Overdue", "Not Yet Due"])
+    block("Level of Urgency", "Level of Urgency", ["High", "Medium", "Low"])
+
+    sm.cell(row=row, column=1, value="Total action points").font = Font(name=FN, bold=True, size=11)
+    t = sm.cell(row=row, column=2, value=f"=COUNTA({sheet_ref}${L['Material']}${first}:${L['Material']}${last})")
+    t.font = Font(name=FN, bold=True, size=11)
+    t.alignment = Alignment(horizontal="center")
+    row += 1
+    sm.cell(row=row, column=1, value="Completion rate").font = Font(name=FN, bold=True, size=11)
+    cr = sm.cell(row=row, column=2, value=f"=IF(B{row - 1}=0,0,COUNTIF({sheet_ref}${L['Status']}${first}:${L['Status']}${last},\"Completed\")/B{row - 1})")
+    cr.number_format = "0%"
+    cr.font = Font(name=FN, bold=True, size=11, color="28A745")
+    cr.alignment = Alignment(horizontal="center")
+    row += 1
+    sm.cell(row=row, column=1, value="On-time rate").font = Font(name=FN, bold=True, size=11)
+    otr = sm.cell(row=row, column=2, value=f"=IF(B{row - 2}=0,0,COUNTIF({sheet_ref}${L['Timeliness']}${first}:${L['Timeliness']}${last},\"On Time\")/B{row - 2})")
+    otr.number_format = "0%"
+    otr.font = Font(name=FN, bold=True, size=11, color="28A745")
+    otr.alignment = Alignment(horizontal="center")
+
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def render_progress_status_summary(sheet_name, selected_quarter, selected_year):
+    """Progress Status / Timeliness / Urgency / Criticality summary cards (latest quarter).
+    Rendered inside the Action Plan Dashboard tab, just above the table."""
+    records = load_expert_plan_records(
+        sheet_name if sheet_name != "All" else None,
+        selected_quarter if selected_quarter != "All" else None,
+        selected_year if selected_year != "All" else None
+    )
+
+    if records:
+        df_records = pd.DataFrame(records)
+        if 'Status' in df_records.columns and 'Quarter' in df_records.columns and 'Year' in df_records.columns:
+            quarter_order = {'Q1': 1, 'Q2': 2, 'Q3': 3, 'Q4': 4}
+            df_records['Quarter_Sort'] = df_records['Year'].astype(str) + df_records['Quarter'].map(quarter_order).astype(str)
+            latest_quarter_val = df_records.loc[df_records['Quarter_Sort'].idxmax()]['Quarter']
+            latest_year_val = df_records.loc[df_records['Quarter_Sort'].idxmax()]['Year']
+
+            df_records = df_records[(df_records['Quarter'] == latest_quarter_val) & (df_records['Year'] == latest_year_val)]
+
+            df_records = df_records.copy()
+            df_records['_Timeliness'] = df_records.apply(
+                lambda r: _timeliness_label(r.get('Status'), r.get('Due Date'), r.get('Completion Date')), axis=1)
+
+            total = len(df_records)
+            completed = len(df_records[df_records['Status'] == 'Completed'])
+            ongoing = len(df_records[df_records['Status'] == 'Ongoing'])
+            partial = len(df_records[df_records['Status'] == 'Partially Completed'])
+            pending = len(df_records[df_records['Status'] == 'Pending'])
+            initiated = len(df_records[df_records['Status'] == 'Initiated'])
+            completion_rate = (completed / total * 100) if total else 0
+
+            _on_time = int((df_records['_Timeliness'] == 'On Time').sum())
+            _late = int((df_records['_Timeliness'] == 'Late').sum())
+            _overdue = int((df_records['_Timeliness'] == 'Overdue').sum())
+            _not_yet_due = int((df_records['_Timeliness'] == 'Not Yet Due').sum())
+
+            on_time_rate = (_on_time / total * 100) if total else 0
+
+            program_display = sheet_name if sheet_name != "All" else "All Programs"
+
+            st.markdown(f"""
+            <div class="progress-summary-container">
+                <h3 class="progress-summary-title">📊 {program_display} - {latest_quarter_val} {latest_year_val} Progress Status and Timeliness Summary</h3>
+            </div>
+            """, unsafe_allow_html=True)
+
+            def status_card_html(label, count, status, card_class, icon, is_active=False):
+                active_class = "active" if is_active else ""
+                return f"""
+                <div class="progress-status-card {card_class} {active_class}" data-status="{status}">
+                    <div class="status-icon">{icon}</div>
+                    <div class="status-number">{count}</div>
+                    <div class="status-label">{label}</div>
+                </div>
+                """
+
+            _sel = st.session_state.get('summary_card_sel')
+
+            # Status Summary — total + completion rate as plain text (no Total card)
+            st.markdown(f"""
+            <div class="progress-summary-container" style="margin-top: 5px;">
+                <h4 class="progress-summary-title title-inverted" style="font-size: 14px;">📋 Status Summary
+                    <span style="font-size: 13px; font-weight: 500; color: #555;">
+                        — Total Action Points: <b style="color: #1a5276;">{total}</b>
+                        &nbsp;|&nbsp; ✅ Completion Rate: <b style="color: #28a745;">{completion_rate:.0f}%</b> ({completed}/{total})
+                    </span>
+                </h4>
+            </div>
+            """, unsafe_allow_html=True)
+
+            col1, col2, col3, col4, col5 = st.columns(5)
+            _status_cards = [
+                (col1, "Completed", completed, "card-completed", "✅"),
+                (col2, "Partially Completed", partial, "card-partial", "🔶"),
+                (col3, "Ongoing", ongoing, "card-ongoing", "🔄"),
+                (col4, "Pending", pending, "card-pending", "⏳"),
+                (col5, "Initiated", initiated, "card-initiated", "🚀"),
+            ]
+            for _col, _label, _count, _cls, _icon in _status_cards:
+                with _col:
+                    _clickable_card(
+                        f"status_{_label.replace(' ', '_').lower()}",
+                        status_card_html(_label, _count, _label, _cls, _icon, _sel == ('status', _label)),
+                        'status', _label)
+
+            st.markdown(f"""
+            <div class="progress-summary-container" style="margin-top: 10px;">
+                <h4 class="progress-summary-title title-inverted" style="font-size: 14px;">⏱️ Timeliness Summary
+                    <span style="font-size: 13px; font-weight: 500; color: #555;">
+                        — Total Action Points: <b style="color: #1a5276;">{total}</b>
+                        &nbsp;|&nbsp; 🟢 On-Time Rate: <b style="color: #28a745;">{on_time_rate:.0f}%</b> ({_on_time}/{total})
+                    </span>
+                </h4>
+            </div>
+            """, unsafe_allow_html=True)
+
+            def timeliness_card_html(icon, count, label, color, is_active=False):
+                glow = " box-shadow: 0 4px 20px rgba(255,215,0,0.45);" if is_active else ""
+                return f"""
+                <div class="progress-status-card" style="background: #ffffff; border: 2px solid {color};{glow}">
+                    <div class="status-icon">{icon}</div>
+                    <div class="status-number" style="color: {color};">{count}</div>
+                    <div class="status-label" style="color: #555;">{label}</div>
+                </div>
+                """
+
+            tcol1, tcol2, tcol3, tcol4 = st.columns(4)
+            _time_cards = [
+                (tcol1, "On Time", _on_time, "🟢", "#28a745"),
+                (tcol2, "Late", _late, "🟠", "#fcc419"),
+                (tcol3, "Overdue", _overdue, "🔴", "#dc3545"),
+                (tcol4, "Not Yet Due", _not_yet_due, "🔵", "#2e86c1"),
+            ]
+            for _col, _label, _count, _icon, _color in _time_cards:
+                with _col:
+                    _clickable_card(
+                        f"time_{_label.replace(' ', '_').lower()}",
+                        timeliness_card_html(_icon, _count, _label, _color, _sel == ('timeliness', _label)),
+                        'timeliness', _label)
+
+            st.markdown(f"""
+            <div class="progress-summary-container" style="margin-top: 40px;">
+                <h3 class="progress-summary-title">📊 {program_display} - {latest_quarter_val} {latest_year_val} Level of Urgency and Criticality Summary</h3>
+            </div>
+            """, unsafe_allow_html=True)
+
+            # --- Level of Urgency summary — clickable cards (same pattern as Status & Timeliness) ---
+            # Normalise urgency to Title-case for consistent matching
+            if 'Level of Urgency' in df_records.columns:
+                df_records['_Urgency'] = df_records['Level of Urgency'].apply(
+                    lambda v: str(v).strip().title() if v and str(v).strip().lower() not in ('nan', 'none', '') else 'Unknown'
+                )
+            else:
+                df_records['_Urgency'] = 'Unknown'
+
+            _urg_high   = int((df_records['_Urgency'] == 'High').sum())
+            _urg_medium = int((df_records['_Urgency'] == 'Medium').sum())
+            _urg_low    = int((df_records['_Urgency'] == 'Low').sum())
+
+            st.markdown(f"""
+            <div class="progress-summary-container" style="margin-top: 10px;">
+                <h4 class="progress-summary-title title-inverted" style="font-size: 14px;">🚦 Level of Urgency Summary
+                    <span style="font-size: 13px; font-weight: 500; color: #555;">
+                        — Total Action Points: <b style="color: #1a5276;">{total}</b>
+                    </span>
+                </h4>
+            </div>
+            """, unsafe_allow_html=True)
+
+            def urgency_card_html(icon, count, label, css_class, total_n, is_active=False):
+                # White card, coloured left edge only, horizontal layout + share bar -
+                # intentionally different from the fully outlined Timeliness cards.
+                active_class = "active" if is_active else ""
+                share = (count / total_n * 100) if total_n else 0
+                return f"""
+                <div class="progress-status-card urg-card {css_class} {active_class}">
+                    <div class="urg-left">
+                        <div class="urg-icon">{icon}</div>
+                        <div>
+                            <div class="urg-label">{label} Urgency</div>
+                            <div class="urg-sub">{share:.0f}% of action points</div>
+                        </div>
+                    </div>
+                    <div class="urg-count">{count}</div>
+                    <div class="urg-bar" style="width: {share:.0f}%;"></div>
+                </div>
+                """
+
+            ucol1, ucol2, ucol3 = st.columns(3)
+            _urg_cards = [
+                (ucol1, "High",   _urg_high,   "🔥", "urg-high"),
+                (ucol2, "Medium", _urg_medium, "⚡", "urg-medium"),
+                (ucol3, "Low",    _urg_low,    "🌱", "urg-low"),
+            ]
+            for _col, _label, _count, _icon, _cls in _urg_cards:
+                with _col:
+                    _clickable_card(
+                        f"urg_{_label.lower()}",
+                        urgency_card_html(_icon, _count, _label, _cls, total,
+                                          is_active=_sel == ('urgency', _label)),
+                        'urgency', _label)
+
+            # --- Criticality summary — computed from Urgency × Timeliness (FCEF) ---
+            df_records['_Criticality'] = df_records.apply(
+                lambda r: compute_criticality(r.get('Level of Urgency', ''), r.get('_Timeliness', ''), r.get('Status')), axis=1
+            )
+            _crit_critical = int((df_records['_Criticality'] == 'Critical').sum())
+            _crit_high     = int((df_records['_Criticality'] == 'High').sum())
+            _crit_moderate = int((df_records['_Criticality'] == 'Moderate').sum())
+            _crit_low      = int((df_records['_Criticality'] == 'Low').sum())
+            _crit_closed   = int((df_records['_Criticality'] == 'Closed').sum())
+
+            st.markdown(f"""
+            <div class="progress-summary-container" style="margin-top: 10px;">
+                <h4 class="progress-summary-title title-inverted" style="font-size: 14px;">🎯 Criticality Summary
+                    <span style="font-size: 13px; font-weight: 500; color: #555;">
+                        — Urgency × Timeliness (FCEF) &nbsp;|&nbsp; Total: <b style="color: #1a5276;">{total}</b>
+                    </span>
+                </h4>
+            </div>
+            """, unsafe_allow_html=True)
+
+            def criticality_card_html(icon, count, label, css_class, total_n, is_active=False):
+                active_class = "active" if is_active else ""
+                return f"""
+                <div class="progress-status-card crit-card {css_class} {active_class}">
+                    <div class="urg-left">
+                        <div class="urg-icon">{icon}</div>
+                        <div>
+                            <div class="urg-label">{label}</div>
+                            <div class="urg-count">{count}</div>
+                        </div>
+                    </div>
+                </div>
+                """
+
+            ccol1, ccol2, ccol3, ccol4, ccol5 = st.columns(5)
+            _crit_cards = [
+                (ccol1, "Critical", _crit_critical, "🔴", "crit-critical"),
+                (ccol2, "High",     _crit_high,     "🟠", "crit-high"),
+                (ccol3, "Moderate", _crit_moderate, "🔵", "crit-moderate"),
+                (ccol4, "Low",      _crit_low,      "🟢", "crit-low"),
+                (ccol5, "Closed",   _crit_closed,   "⚫", "crit-closed"),
+            ]
+            for _col, _label, _count, _icon, _cls in _crit_cards:
+                with _col:
+                    _clickable_card(
+                        f"crit_{_label.lower()}",
+                        criticality_card_html(_icon, _count, _label, _cls, total,
+                                              is_active=_sel == ('criticality', _label)),
+                        'criticality', _label)
+
+            # Table for the clicked card (same columns as the Action Plan Dashboard table)
+            if _sel:
+                st.markdown("---")
+                render_summary_card_table(df_records, _sel[0], _sel[1])
+
+            st.markdown("---")
+
+
+_PPT_AP_REVIEW_COLS = [
+    ('Material Description', 'Material Description', 1.6),
+    ('NMOS', 'NMOS', 0.7),
+    ('Purchase Order', 'Purchase Order', 1.0),
+    ('Order Quantity', 'Order Quantity', 0.9),
+    ('Identified Problem', 'Identified Problem', 2.2),
+    ('Corrective Action', 'Corrective Action', 2.4),
+    ('Responsible Body', 'Responsible Body', 1.3),
+    ('Due Date', 'Due Date', 1.0),
+    ('Current NMOS', 'Current NMOS', 0.8),
+]
+
+
+def build_ap_review_full_xlsx(view, program_title="All Programs"):
+    """AP Progress Review table (all columns) as a Times New Roman Excel table (bytes)."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+
+    FN = _FOLLOWUP_XLSX_FONT
+    cols = list(view.columns)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "AP Progress Review"
+    ws["A1"] = f"AP Progress Review - {program_title}"
+    ws["A1"].font = Font(name=FN, size=14, bold=True, color="1A5276")
+
+    hdr_row = 3
+    for j, c in enumerate(cols, start=1):
+        cell = ws.cell(row=hdr_row, column=j, value=c)
+        cell.font = Font(name=FN, size=12, bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1A5276")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    tl_fill = {"On Time": "D4EDDA", "Late": "FFE8B3", "Overdue": "F8D7DA", "Not Yet Due": "D6EAF8"}
+    for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
+        for j, c in enumerate(cols, start=1):
+            v = r[c]
+            if c == "Due Date":
+                d = pd.to_datetime(v, errors="coerce")
+                v = d.to_pydatetime() if not pd.isna(d) else None
+            elif c == "NMOS":
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    pass
+            cell = ws.cell(row=i, column=j, value=v)
+            cell.font = Font(name=FN, size=11)
+            cell.alignment = Alignment(vertical="top", wrap_text=True,
+                                       horizontal="center" if c in ("NMOS", "Current NMOS", "Current PMOS", "Current TMOS", "Purchase Order", "Order Quantity",
+                                                                    "Status", "Timeliness", "Due Date") else "left")
+            if c == "Due Date" and v is not None:
+                cell.number_format = "dd-mmm-yyyy"
+            if c == "NMOS" and isinstance(v, float):
+                cell.number_format = "0.00"
+            if c == "Timeliness" and v in tl_fill:
+                cell.fill = PatternFill("solid", fgColor=tl_fill[v])
+
+    last = hdr_row + len(view)
+    tbl = Table(displayName="APProgressReviewFull", ref=f"A{hdr_row}:{get_column_letter(len(cols))}{last}")
+    tbl.tableStyleInfo = TableStyleInfo(name="TableStyleLight1", showRowStripes=True)
+    ws.add_table(tbl)
+    ws.freeze_panes = ws.cell(row=hdr_row + 1, column=1)
+    for j, c in enumerate(cols, start=1):
+        longest = max([len(str(c))] + [len(str(x)) for x in view[c].tolist()])
+        ws.column_dimensions[get_column_letter(j)].width = min(max(12, longest + 2), 45)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_ap_review_xlsx(view, program_title="All Programs", col_spec=None, subtitle=""):
+    """AP Progress Review as a print-ready Excel sheet (bytes). Same columns, labels and order as the
+    PowerPoint export (_PPT_AP_REVIEW_COLS): merged title row, header row, then the data, all with
+    thin borders and Times New Roman 14. Set up for A4 landscape, one page wide, header rows repeated."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
+
+    FN = _FOLLOWUP_XLSX_FONT
+    SIZE = 14
+    spec = [(k, lbl, w) for k, lbl, w in (col_spec or _PPT_AP_REVIEW_COLS) if k in view.columns]
+    keys = [k for k, _, _ in spec]
+    n_cols = max(len(spec), 1)
+    side = Side(style="thin", color="000000")
+    box = Border(left=side, right=side, top=side, bottom=side)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "AP Progress Review"
+
+    # Row 1: merged title
+    ws["A1"] = program_title
+    for j in range(1, n_cols + 1):
+        c = ws.cell(row=1, column=j)
+        c.fill = PatternFill("solid", fgColor="1A5276")
+        c.border = box
+    ws["A1"].font = Font(name=FN, size=SIZE, bold=True, color="FFFFFF")
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
+    ws.row_dimensions[1].height = 28
+
+    # Row 2: column headers
+    hdr_row = 2
+    for j, (k, lbl, w) in enumerate(spec, start=1):
+        cell = ws.cell(row=hdr_row, column=j, value=lbl)
+        cell.font = Font(name=FN, size=SIZE, bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1A5276")
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        cell.border = box
+
+    # Row 3+: data
+    for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
+        for j, k in enumerate(keys, start=1):
+            v = r[k]
+            if k == "Due Date":
+                d = pd.to_datetime(v, errors="coerce")
+                v = d.to_pydatetime() if not pd.isna(d) else None
+            elif k == "NMOS":
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    pass
+            cell = ws.cell(row=i, column=j, value=v)
+            cell.font = Font(name=FN, size=SIZE)
+            cell.alignment = Alignment(vertical="top", wrap_text=True, horizontal="left")
+            cell.border = box
+            if k == "Due Date" and v is not None:
+                cell.number_format = "dd-mmm-yyyy"
+            if k == "NMOS" and isinstance(v, float):
+                cell.number_format = "0.00"
+
+    last = hdr_row + max(len(view), 1)
+    widths = [max(12, round(w * 17)) for _, _, w in spec]
+    for j, wd in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(j)].width = wd
+    # Explicit row heights so wrapped text is never cut off when printed (Excel does not always auto-fit)
+    for i, (_, r) in enumerate(view.iterrows(), start=hdr_row + 1):
+        lines = 1
+        for k, wd in zip(keys, widths):
+            txt = "" if pd.isna(r[k]) else str(r[k])
+            per_line = max(4, int(wd * 1.1 * 12 / SIZE))
+            lines = max(lines, sum(max(1, -(-len(part) // per_line)) for part in txt.split("\n")))
+        ws.row_dimensions[i].height = min(409, lines * SIZE * 1.3 + 4)
+    ws.row_dimensions[hdr_row].height = 40
+    ws.freeze_panes = ws.cell(row=hdr_row + 1, column=1)
+
+    # Print setup: A4 landscape, one page wide, title + header repeated on every page
+    ws.print_area = f"A1:{get_column_letter(n_cols)}{last}"
+    ws.print_title_rows = f"1:{hdr_row}"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_margins = PageMargins(left=0.4, right=0.4, top=0.5, bottom=0.6, header=0.25, footer=0.3)
+    ws.print_options.horizontalCentered = True
+    ws.oddFooter.center.text = "Page &P of &N"
+    ws.oddFooter.center.font = f"{FN},Regular"
+    ws.oddFooter.center.size = 10
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _apr_delete_saved(rid, record_id):
+    """Confirm-Delete callback: wipe the saved Justification, Corrective Action and
+    Corrective Due Date in the database AND empty the three input widgets. Runs as a
+    button callback so the widget values can be reset before the widgets are drawn."""
+    if save_ap_review_entry(record_id, "", "", None):
+        st.session_state[f"apr_just_{rid}"] = ""
+        st.session_state[f"apr_corr_{rid}"] = ""
+        st.session_state[f"apr_due_{rid}"] = None
+    st.session_state["apr_delete_id"] = None
+
+
+def _apr_clear_fields(rid):
+    """Empty the Justification / Corrective Action / Due Date input boxes of one card
+    (button callback, so it runs before the widgets are drawn). Saved data is untouched
+    until the user clicks Save."""
+    st.session_state[f"apr_just_{rid}"] = ""
+    st.session_state[f"apr_corr_{rid}"] = ""
+    st.session_state[f"apr_due_{rid}"] = None
+
+
+def _render_ap_review_analysis(df, clean, to_date, current_mos):
+    """Review analysis for the open action points of AP Progress Review: aging and slippage,
+    priority list, stock impact, responsible-body performance and review coverage."""
+    _F = "font-family: Times New Roman, Times, serif !important;"
+    today = datetime.now().date()
+    a = df.copy()
+    if "Level of Urgency" not in a.columns:
+        a["Level of Urgency"] = ""
+    a["_mat"] = a["Material"].map(clean)
+    a["_due"] = a["Due Date"].map(to_date)
+    a["_corr"] = a["Corrective Due Date"].map(to_date)
+    a["_days_over"] = [(today - r["_due"]).days if (r["Timeliness"] == "Overdue" and r["_due"]) else 0
+                       for _, r in a.iterrows()]
+    a["_has_j"] = a["Justification"].map(clean) != ""
+    a["_has_c"] = a["Corrective Action"].map(clean) != ""
+    a["_has_d"] = a["_corr"].notna()
+    a["_has_any"] = a["_has_j"] | a["_has_c"] | a["_has_d"]
+    cur = {m: current_mos(m) for m in a["_mat"].unique() if m}
+
+    def _num(v):
+        n = pd.to_numeric(v, errors="coerce")
+        return None if pd.isna(n) else float(n)
+
+    def _card(label, value, color, note=""):
+        return (f'<div style="flex:1; min-width:150px; background:#ffffff; border:1px solid #d6dde5; '
+                f'border-top:5px solid {color}; border-radius:8px; padding:10px 14px;">'
+                f'<div style="font-size:0.85rem; color:#5d6d7e; font-weight:600;">{label}</div>'
+                f'<div style="font-size:1.7rem; font-weight:700; color:{color}; line-height:1.2;">{value}</div>'
+                f'<div style="font-size:0.75rem; color:#7f8c8d;">{note}&nbsp;</div></div>')
+
+    def _cards(items):
+        st.markdown('<div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:10px;">'
+                    + "".join(_card(*i) for i in items) + '</div>', unsafe_allow_html=True)
+
+    def _table(headers, rows, wide=()):
+        t = (f'<div class="dataframe-container"><table class="styled-table" '
+             f'style="{_F} font-size: 14px; width: 100%;"><thead><tr>')
+        for h in headers:
+            t += f'<th style="{_F} font-size: 15px; text-align: left; vertical-align: top;">{_html.escape(h)}</th>'
+        t += '</tr></thead><tbody>'
+        for r in rows:
+            t += '<tr>'
+            for h, cell in zip(headers, r):
+                sty = f"{_F} font-size: 14px; text-align: left; vertical-align: top;"
+                if h in wide:
+                    sty += (" min-width: 240px; max-width: 420px; white-space: pre-wrap;"
+                            " overflow-wrap: anywhere; line-height: 1.45;")
+                t += f'<td style="{sty}">{cell}</td>'
+            t += '</tr>'
+        t += '</tbody></table></div>'
+        st.markdown(t, unsafe_allow_html=True)
+
+    st.markdown("---")
+    st.markdown("### 📊 Review Analysis")
+    # 1. Overdue aging and due-date slippage
+    st.markdown("#### 1. Overdue Aging & Slippage")
+    over = a[a["Timeliness"] == "Overdue"]
+    d = over["_days_over"]
+    slip = a[a["_due"].notna() & a["_corr"].notna()].copy()
+    slip["_slip"] = [(r["_corr"] - r["_due"]).days for _, r in slip.iterrows()]
+    slip = slip[slip["_slip"] > 0]
+    _cards([
+        ("Overdue 1-30 days", int(((d >= 1) & (d <= 30)).sum()), "#e67e22", "open action points"),
+        ("Overdue 31-60 days", int(((d >= 31) & (d <= 60)).sum()), "#d35400", "open action points"),
+        ("Overdue 60+ days", int((d > 60).sum()), "#c0392b", "open action points"),
+        ("Average days overdue", f"{d.mean():.0f}" if len(d) else "0", "#7f8c8d", "overdue action points only"),
+        ("Due date pushed back", len(slip), "#6f42c1",
+         f"avg {slip['_slip'].mean():.0f} days later" if len(slip) else "corrective date later than due date"),
+    ])
+
+    # 2. Priority list: Critical / High criticality, with stock position
+    st.markdown("#### 2. Priority & Escalation List")
+    a["_crit"] = [compute_criticality(r["Level of Urgency"], r["Timeliness"], r["Status"])
+                  for _, r in a.iterrows()]
+    rank = {"Critical": 0, "High": 1}
+    pri = a[a["_crit"].isin(rank)].copy()
+    if pri.empty:
+        st.caption("No Critical or High criticality action points. Criticality needs a Level of Urgency on the action point.")
+    else:
+        pri["_rank"] = pri["_crit"].map(rank)
+        pri = pri.sort_values(["_rank", "_days_over"], ascending=[True, False]).head(10)
+        rows = []
+        for _, r in pri.iterrows():
+            c = cur.get(r["_mat"], {})
+            cn = _num(c.get("NMOS"))
+            stock = categorize_stock(cn, r["_mat"]) if cn is not None else ""
+            at_risk = "⚠️ Stockout risk" if stock in ("Stock Out", "Understock") else ""
+            rows.append([
+                _html.escape(r["_mat"]),
+                _html.escape(clean(r["Action Point"])),
+                _html.escape(clean(r["Level of Urgency"])),
+                _criticality_badge_html(r["_crit"]),
+                str(int(r["_days_over"])) if r["_days_over"] else "-",
+                _html.escape(c.get("NMOS", "N/A")),
+                _html.escape(stock) if stock else "-",
+                at_risk,
+            ])
+        _table(["Material Description", "Action Point", "Urgency", "Criticality", "Days Overdue",
+                "Current NMOS", "Stock Status", "Flag"], rows, wide=("Action Point",))
+        st.caption("Top 10 Critical and High criticality action points (Urgency x Timeliness).")
+
+    # 3. Stock impact: saved NMOS (plan creation) vs current NMOS, per material
+    st.markdown("#### 3. Stock Impact (NMOS at plan creation vs now)")
+    imp, same, worse, wrows = 0, 0, 0, []
+    for m, g in a.groupby("_mat"):
+        if not m:
+            continue
+        then = _num(g.iloc[0]["NMOS"])
+        now = _num(cur.get(m, {}).get("NMOS"))
+        if then is None or now is None:
+            continue
+        delta = now - then
+        if delta > 0.1:
+            imp += 1
+        elif delta < -0.1:
+            worse += 1
+            wrows.append([_html.escape(m), f"{then:.2f}", f"{now:.2f}", f"{delta:+.2f}",
+                          _html.escape(categorize_stock(now, m) or "-")])
+        else:
+            same += 1
+    _cards([("Improved", imp, "#28a745", "materials, NMOS up by more than 0.1"),
+            ("Unchanged", same, "#7f8c8d", "materials, within 0.1 months"),
+            ("Worsened", worse, "#c0392b", "materials, NMOS down by more than 0.1")])
+    if wrows:
+        _table(["Material Description", "NMOS at Plan", "Current NMOS", "Change", "Stock Status"], wrows)
+
+    # 4. Responsible body performance
+    st.markdown("#### 4. Responsible Body Performance")
+
+    def _org(b):
+        b = (b or "").strip()
+        return ("EPSS" if b.startswith("EPSS_") else "MOH" if b.startswith("MOH_")
+                else "MSH_SCS" if b.startswith("MSH_") else "Other")
+
+    stats = {}
+    for _, r in a.iterrows():
+        orgs = {_org(b) for b in clean(r["Responsible Body"]).split(",") if b.strip()} or {"Other"}
+        for o in orgs:
+            s_ = stats.setdefault(o, {"open": 0, "over": 0, "nyd": 0})
+            s_["open"] += 1
+            s_["over"] += r["Timeliness"] == "Overdue"
+            s_["nyd"] += r["Timeliness"] == "Not Yet Due"
+    brows = [[_html.escape(o), str(v["open"]), str(v["over"]), str(v["nyd"]),
+              f"{v['over'] / v['open'] * 100:.0f}%"] for o, v in
+             sorted(stats.items(), key=lambda kv: -kv[1]["over"])]
+    _table(["Responsible Body", "Open", "Overdue", "Not Yet Due", "% Overdue"], brows)
+    st.caption("An action point shared by several bodies is counted once for each body.")
+
+    # 5. Review coverage
+    st.markdown("#### 5. Review Coverage")
+    n = len(a)
+    pct = lambda x: f"{x / n * 100:.0f}%" if n else "0%"
+    gap = a[(a["Timeliness"] == "Overdue") & (~a["_has_any"])]
+    _cards([("With Justification", pct(int(a["_has_j"].sum())), "#2e86c1", f"{int(a['_has_j'].sum())} of {n}"),
+            ("With Corrective Action", pct(int(a["_has_c"].sum())), "#2e86c1", f"{int(a['_has_c'].sum())} of {n}"),
+            ("With Corrective Due Date", pct(int(a["_has_d"].sum())), "#2e86c1", f"{int(a['_has_d'].sum())} of {n}"),
+            ("Overdue, not reviewed", len(gap), "#c0392b", "no Justification, Action or Date")])
+    if len(gap):
+        _table(["Material Description", "Action Point", "Days Overdue"],
+               [[_html.escape(r["_mat"]), _html.escape(clean(r["Action Point"])), str(int(r["_days_over"]))]
+                for _, r in gap.sort_values("_days_over", ascending=False).head(10).iterrows()],
+               wide=("Action Point",))
+
+
+def render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_filtered=None):
+    """AP Progress Review: one row per Expert Action Plan record, with the reviewer's
+    Justification and Corrective Action captured next to the plan's own facts."""
+    records = load_expert_plan_records(
+        sheet_name if sheet_name != "All" else None,
+        selected_quarter if selected_quarter != "All" else None,
+        selected_year if selected_year != "All" else None
+    )
+    program_name = sheet_name if sheet_name != "All" else "All Programs"
+    st.markdown(
+        f'<div style="background: linear-gradient(90deg, #1a5276 0%, #2e86c1 100%); color: #ffffff; '
+        f'padding: 14px 20px; border-radius: 10px; margin: 4px 0 14px 0; font-size: 1.6rem; '
+        f'font-weight: 700;">📝 {_html.escape(program_name)} AP Progress Review</div>',
+        unsafe_allow_html=True)
+
+    if not records:
+        st.info("No Expert Action Plan records available for this program with the selected filters.")
+        return
+
+    df = pd.DataFrame(records)
+    for c in ("Material", "NMOS", "Purchase Order", "Order Quantity", "Identified Problem",
+              "Justification", "Corrective Action", "Corrective Due Date", "Status", "Program",
+              "Action Point", "Due Date", "Completion Date", "Responsible Body"):
+        if c not in df.columns:
+            df[c] = ""
+
+    period_label = ""
+    # Latest quarter/year of the selection (same rule as the dashboard)
+    if "Quarter" in df.columns and "Year" in df.columns:
+        _q = {"Q1": 1, "Q2": 2, "Q3": 3, "Q4": 4}
+        _key = (pd.to_numeric(df["Year"], errors="coerce").fillna(0).astype(int) * 10
+                + df["Quarter"].map(_q).fillna(0).astype(int))
+        latest = df.loc[_key.idxmax()]
+        df = df[(df["Quarter"] == latest["Quarter"]) & (df["Year"].astype(str) == str(latest["Year"]))]
+        period_label = f"{latest['Quarter']}, {latest['Year']}"
+
+    def _to_date(v):
+        d = pd.to_datetime(v, errors="coerce")
+        return None if pd.isna(d) else d.date()
+
+    def _timeliness(status, due, done):
+        due_d, done_d = _to_date(due), _to_date(done)
+        if str(status).strip().lower() == "completed":
+            return "On Time" if (due_d is None or done_d is None or done_d <= due_d) else "Late"
+        if due_d is not None and due_d < datetime.now().date():
+            return "Overdue"
+        return "Not Yet Due"
+
+    df = df.copy()
+    df["Timeliness"] = df.apply(lambda r: _timeliness(r["Status"], r["Due Date"], r["Completion Date"]), axis=1)
+    # Review every action point that is not completed (Overdue and Not Yet Due)
+    df = df[df["Status"].astype(str).str.strip().str.lower() != "completed"]
+    n_ready = len(df)
+    n_pending = int((df["Status"].astype(str).str.strip().str.lower() == "pending").sum())
+    n_overdue = int((df["Timeliness"] == "Overdue").sum())
+    n_not_yet_due = int((df["Timeliness"] == "Not Yet Due").sum())
+
+    def _count_card(label, value, color, note=""):
+        return (f'<div style="flex:1; min-width:150px; background:#ffffff; border:1px solid #d6dde5; '
+                f'border-top:5px solid {color}; border-radius:8px; padding:10px 14px;">'
+                f'<div style="font-size:0.85rem; color:#5d6d7e; font-weight:600;">{label}</div>'
+                f'<div style="font-size:1.9rem; font-weight:700; color:{color}; line-height:1.2;">{value}</div>'
+                f'<div style="font-size:0.75rem; color:#7f8c8d;">{note}&nbsp;</div></div>')
+
+    st.markdown(
+        '<div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:14px;">'
+        + _count_card("Ready for Review", n_ready, "#2e86c1", "Open action points")
+        + _count_card("Pending", n_pending, "#e67e22", "of those ready for review")
+        + _count_card("Overdue", n_overdue, "#c0392b", "of those ready for review")
+        + _count_card("Not Yet Due", n_not_yet_due, "#7f8c8d", "of those ready for review")
+        + '</div>', unsafe_allow_html=True)
+
+    if df.empty:
+        st.info("No action points are ready for review: every action point is completed.")
+        return
+
+    # Overall implementation risk: share of open action points that are overdue
+    _risk = n_overdue / n_ready * 100
+    _risk_color = "#e74c3c" if _risk >= 30 else "#e67e22" if _risk >= 15 else "#28a745"
+    st.markdown(
+        f'<div style="background:#ffffff; border:1px solid #d6dde5; border-radius:14px; '
+        f'padding:16px 22px; margin-bottom:16px;">'
+        f'<div style="font-size:1.15rem; font-weight:700; color:#1b2631;">Overall implementation risk</div>'
+        f'<div style="font-size:2.6rem; font-weight:700; color:{_risk_color}; line-height:1.3; margin-top:6px;">'
+        f'{_risk:.0f}%</div>'
+        f'<div style="font-size:0.95rem; color:#5d6d7e; margin-bottom:10px;">'
+        f'{n_overdue} overdue out of {n_ready} open action points</div>'
+        f'<div style="background:#e5e8eb; border-radius:10px; height:14px; overflow:hidden;">'
+        f'<div style="background:{_risk_color}; width:{_risk:.1f}%; height:100%; border-radius:10px;"></div></div>'
+        f'<div style="display:flex; justify-content:space-between; margin-top:10px; font-size:1.05rem;">'
+        f'<span style="color:{_risk_color}; font-weight:700;">{_risk:.0f}% Overdue</span>'
+        f'<span style="color:#5d6d7e;">{100 - _risk:.0f}% Not yet due</span></div></div>',
+        unsafe_allow_html=True)
+
+    def _clean(v):
+        return "" if v is None or pd.isna(v) or str(v).strip().lower() in ("nan", "none") else str(v).strip()
+
+    df = df.sort_values("Material").reset_index(drop=True)
+    # ------------------------------------------------------------------
+    # Progress Update Data: pick a material, see its open action points as cards
+    # ------------------------------------------------------------------
+    st.markdown("### Progress Update Data")
+    def _body_list(v):
+        """A cell can hold several responsible bodies separated by commas."""
+        return [b.strip() for b in _clean(v).split(",") if b.strip()]
+
+    materials = sorted({_clean(m) for m in df["Material"] if _clean(m)})
+    _choice = st.selectbox("Material Description", ["Select Material"] + materials, index=0, key="apr_pick")
+    material = None if _choice == "Select Material" else _choice
+    mdf = (df[df["Material"].map(_clean) == material].reset_index(drop=True)
+           if material else df.iloc[0:0])
+    multi = len(mdf) > 1
+
+    def _current_mos(mat):
+        """Current NMOS / PMOS / TMOS of a material from the live stock data (same source as Stock Info)."""
+        out = {"NMOS": "N/A", "PMOS": "N/A", "TMOS": "N/A"}
+        if df_filtered is None or "Material Description" not in getattr(df_filtered, "columns", []):
+            return out
+        m = df_filtered[df_filtered["Material Description"] == mat]
+        if m.empty:
+            return out
+        r = m.iloc[0]
+        vals = {}
+        for k in ("NMOS", "PMOS", "TMOS"):
+            v = pd.to_numeric(r.get(k, np.nan), errors="coerce")
+            vals[k] = None if pd.isna(v) else float(v)
+        if vals["PMOS"] is None and vals["TMOS"] is not None and vals["NMOS"] is not None:
+            vals["PMOS"] = vals["TMOS"] - vals["NMOS"]
+        if vals["TMOS"] is None and vals["NMOS"] is not None and vals["PMOS"] is not None:
+            vals["TMOS"] = vals["NMOS"] + vals["PMOS"]
+        return {k: (f"{v:.2f}" if v is not None else "N/A") for k, v in vals.items()}
+
+    cur = _current_mos(material) if material else {}
+
+    for i in range(len(mdf)):
+        row = mdf.iloc[i]
+        rid = str(row["record_id"])
+        nmos = f"{float(row['NMOS']):.2f}" if _clean(row["NMOS"]) != "" else "N/A"
+        status = _clean(row["Status"])
+        saved_j, saved_c = _clean(row["Justification"]), _clean(row["Corrective Action"])
+        saved_d = _to_date(row["Corrective Due Date"])
+        saved_b = _clean(row["Responsible Body"])   # current body: the plan's, or the one set in an earlier review
+        has_saved = bool(saved_j or saved_c or saved_d)
+
+        with st.container():
+            # Stock Info style card. Rows: NMOS/PO/Qty | Identified Problem | Action Point |
+            # Responsible Body, Due Date, Status, Timeliness
+            _ap_due = _to_date(row["Due Date"])
+            _status_badge = _sc_badge(status, _SUMMARY_STATUS_COLORS.get(status, "#6c757d")) if status else "-"
+            _render_stock_style_cards([_stock_style_card_html(
+                title=f"Action Point {i + 1}" if multi else "",
+                title_icon="",
+                extra_metrics=[("Current NMOS", cur.get("NMOS", "N/A")),
+                               ("Current PMOS", cur.get("PMOS", "N/A")),
+                               ("Current TMOS", cur.get("TMOS", "N/A"))],
+                badge_html="",
+                metrics=[("NMOS", nmos),
+                         ("Purchase Order", _clean(row["Purchase Order"])),
+                         ("Order Quantity", _clean(row["Order Quantity"]))],
+                problem=_clean(row["Identified Problem"]),
+                action=_clean(row["Action Point"]),
+                chips=[("👤", "Responsible Body", _clean(row["Responsible Body"])),
+                       ("📅", "Due Date", _ap_due.strftime("%b %d, %Y") if _ap_due else "Not set")],
+                chips_extra_html=(f'<span class="sc-chip">📊 <b>Status:</b> {_status_badge}</span>'
+                                  f'<span class="sc-chip">⏱️ <b>Timeliness:</b> {_timeliness_badge_html(row["Timeliness"])}</span>'),
+                inline_metrics=True,
+            )], full_width=True, flush=True)
+
+            # Row 1: Justification | Corrective Action. Row 2: Due Date | Responsible Body (prefilled when already saved)
+            f1, f2 = st.columns(2)
+            justification = f1.text_area("Justification", value=saved_j, key=f"apr_just_{rid}", height=110)
+            corrective = f2.text_area("Corrective Action", value=saved_c, key=f"apr_corr_{rid}", height=110)
+            # Second row: Corrective Action Due Date | Responsible Body | custom Responsible Body
+            f3, f4, f5 = st.columns([1, 1.3, 1.3])
+            _today_d = datetime.now().date()
+            # No back planning (a previously saved older date stays selectable so the widget doesn't crash)
+            _corr_min = min(_today_d, saved_d) if saved_d else _today_d
+            corr_due = f3.date_input("Corrective Action Due Date", value=saved_d, min_value=_corr_min,
+                                     key=f"apr_due_{rid}")
+            # Responsible Body, same as the Expert page: pick from the standard list and/or add custom ones.
+            # Starts with the current body; saving replaces the former one.
+            _std_bodies = [b for b in RESPONSIBLE_BODIES if b != "Other"]
+            _cur_bodies = _body_list(saved_b)
+            corr_body_sel = f4.multiselect(
+                "Responsible Body", _std_bodies,
+                default=[b for b in _cur_bodies if b in _std_bodies],
+                key=f"apr_body_{rid}", placeholder="Select one or more")
+            custom_body = f5.text_input(
+                "Custom Responsible Body",
+                value=", ".join(b for b in _cur_bodies if b not in _std_bodies),
+                key=f"apr_custom_body_{rid}",
+                placeholder="Add custom responsible body (comma-separated)")
+            _final_bodies = []
+            for b in list(corr_body_sel or []) + [x.strip() for x in (custom_body or "").split(",")]:
+                if b and b not in _final_bodies:
+                    _final_bodies.append(b)
+            corr_body = ", ".join(_final_bodies)
+            _body_changed = set(_final_bodies) != set(_cur_bodies)
+
+            # Green "Saved" indicator: a fresh confirmation right after Save, and a quiet badge while saved data exists
+            if st.session_state.get("apr_just_saved") == rid:
+                st.markdown('<div style="background:#d4edda; color:#155724; border:1px solid #28a745; '
+                            'border-radius:8px; padding:8px 14px; font-weight:700; margin:4px 0;">'
+                            '✅ Saved</div>', unsafe_allow_html=True)
+                st.session_state["apr_just_saved"] = None
+            elif has_saved:
+                st.markdown('<div style="color:#28a745; font-weight:700; margin:4px 0;">✅ Saved</div>',
+                            unsafe_allow_html=True)
+
+            if st.session_state.get("apr_delete_id") == rid:
+                st.warning("Delete the saved Justification, Corrective Action and Due Date of this action point? "
+                           "The action plan record itself is not deleted.")
+                d1, d2, _sp = st.columns([1, 1, 4])
+                d1.button("✅ Confirm Delete", key=f"apr_delete_confirm_{rid}", type="primary", width="stretch",
+                          on_click=_apr_delete_saved, args=(rid, row["record_id"]))
+                if d2.button("✖ Cancel", key=f"apr_delete_cancel_{rid}", width="stretch"):
+                    st.session_state["apr_delete_id"] = None
+                    st.rerun()
+            else:
+                b1, b2, b3, _sp = st.columns([1, 1, 1, 3])
+                if b1.button("💾 Save", key=f"apr_save_{rid}", type="primary", width="stretch"):
+                    if not (_clean(justification) or _clean(corrective) or corr_due or _body_changed):
+                        st.warning("Enter a Justification, Corrective Action, Due Date or change the Responsible Body first.")
+                    elif corr_due and corr_due < datetime.now().date() and corr_due != saved_d:
+                        st.warning("Corrective Action Due Date cannot be in the past. Select today or a later date.")
+                    elif save_ap_review_entry(row["record_id"], justification, corrective, corr_due, corr_body):
+                        st.session_state["apr_just_saved"] = rid
+                        st.rerun()
+                if b2.button("🗑️ Delete", key=f"apr_delete_btn_{rid}", width="stretch", disabled=not has_saved):
+                    st.session_state["apr_delete_id"] = rid
+                    st.rerun()
+                b3.button("🧹 Clear", key=f"apr_clear_{rid}", width="stretch",
+                          on_click=_apr_clear_fields, args=(rid,))
+
+    # ------------------------------------------------------------------
+    # Table: only action points whose Justification / Corrective Action / Due Date were entered
+    # ------------------------------------------------------------------
+    _has_entry = ((df["Justification"].map(_clean) != "") | (df["Corrective Action"].map(_clean) != "")
+                  | (df["Corrective Due Date"].map(_clean) != ""))
+    rdf = df[_has_entry].reset_index(drop=True)
+    if rdf.empty:
+        _render_ap_review_analysis(df, _clean, _to_date, _current_mos)
+        return
+    st.markdown(f"### {' '.join(x for x in (program_name, period_label, 'Reviewed Action Points') if x)}")
+
+    # Filters apply to this table only
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        _prog_opts = sorted(rdf["Program"].dropna().astype(str).unique().tolist())
+        prog_f = st.multiselect("Program", _prog_opts,
+                                default=["HIV"] if "HIV" in _prog_opts else [],
+                                key="apr_program_filter", placeholder="All")
+    with c2:
+        mat_f = st.multiselect("Material Description", sorted(rdf["Material"].dropna().astype(str).unique().tolist()),
+                               key="apr_material_filter", placeholder="All")
+    with c3:
+        stat_f = st.multiselect("Status", sorted(rdf["Status"].dropna().astype(str).unique().tolist()),
+                                key="apr_status_filter", placeholder="All")
+
+    def _bodies(v):
+        """A cell can hold several responsible bodies separated by commas."""
+        return [b.strip() for b in _clean(v).split(",") if b.strip()]
+
+    with c4:
+        _body_opts = sorted({b for v in rdf["Responsible Body"] for b in _bodies(v)})
+        body_f = st.multiselect("Responsible Body", _body_opts,
+                                key="apr_body_filter", placeholder="All")
+    if body_f:
+        rdf = rdf[rdf["Responsible Body"].map(lambda v: any(b in body_f for b in _bodies(v)))]
+    if prog_f:
+        rdf = rdf[rdf["Program"].astype(str).isin(prog_f)]
+    if mat_f:
+        rdf = rdf[rdf["Material"].astype(str).isin(mat_f)]
+    if stat_f:
+        rdf = rdf[rdf["Status"].astype(str).isin(stat_f)]
+    rdf = rdf.reset_index(drop=True)
+    if rdf.empty:
+        st.info("No reviewed action points match the selected filters.")
+        _render_ap_review_analysis(df, _clean, _to_date, _current_mos)
+        return
+    _cur_by_mat = {m: _current_mos(m) for m in rdf["Material"].map(_clean).unique()}
+    view = pd.DataFrame({
+        "Material Description": rdf["Material"].map(_clean),
+        "NMOS": rdf["NMOS"].apply(lambda x: f"{float(x):.2f}" if _clean(x) != "" else "N/A"),
+        "Purchase Order": rdf["Purchase Order"].map(_clean),
+        "Order Quantity": rdf["Order Quantity"].map(_clean),
+        "Identified Problem": rdf["Identified Problem"].map(_clean),
+        "Action Point": rdf["Action Point"].map(_clean),
+        "Status": rdf["Status"].map(_clean),
+        "Timeliness": rdf["Timeliness"],
+        "Justification": rdf["Justification"].map(_clean),
+        "Corrective Action": rdf["Corrective Action"].map(_clean),
+        "Responsible Body": rdf["Responsible Body"].map(_clean),
+        "Due Date": rdf["Corrective Due Date"].apply(
+            lambda v: _to_date(v).strftime("%b %d, %Y") if _to_date(v) else ""),
+
+        "Current NMOS": rdf["Material"].map(lambda m: _cur_by_mat[_clean(m)]["NMOS"]),
+        "Current PMOS": rdf["Material"].map(lambda m: _cur_by_mat[_clean(m)]["PMOS"]),
+        "Current TMOS": rdf["Material"].map(lambda m: _cur_by_mat[_clean(m)]["TMOS"]),
+    })
+
+    # Force the on-screen / Excel column order: Current NMOS, PMOS, TMOS are always the LAST columns
+    _cur_cols = ["Current NMOS", "Current PMOS", "Current TMOS"]
+    view = view[[c for c in view.columns if c not in _cur_cols] + _cur_cols]
+
+    # Smart table: same styled table as the Action Plan Dashboard (badges, Times New Roman)
+    _F = "font-family: Times New Roman, Times, serif !important;"
+    _center = {"NMOS", "Current NMOS", "Current PMOS", "Current TMOS", "Purchase Order", "Order Quantity", "Status", "Timeliness", "Due Date"}
+    _wide = {"Identified Problem", "Action Point", "Responsible Body"}
+    _long = {"Justification", "Corrective Action"}
+    _t = (f'<div class="dataframe-container"><table class="styled-table" '
+          f'style="{_F} font-size: 14px; width: 100%;"><thead><tr>')
+    for col in view.columns:
+        _t += f'<th style="{_F} font-size: 15px; text-align: left; vertical-align: top;">{_html.escape(col)}</th>'
+    _t += '</tr></thead><tbody>'
+    for _, r in view.iterrows():
+        _t += '<tr>'
+        for col in view.columns:
+            v = r[col]
+            if col == "Status":
+                cell = _sc_badge(v, _SUMMARY_STATUS_COLORS.get(v, "#6c757d")) if v else ""
+            elif col == "Timeliness":
+                cell = _timeliness_badge_html(v)
+            else:
+                cell = _html.escape(str(v))
+            # Top-aligned cells; long text wraps inside its column instead of stretching the table
+            _st = f"{_F} font-size: 14px; vertical-align: top; text-align: left;"
+            if col in _center:
+                _st += " white-space: nowrap;"
+            elif col in _long:
+                # Justification / Corrective Action: paragraphs of text, so give them the most room
+                _st += (" min-width: 340px; max-width: 560px; white-space: pre-wrap;"
+                        " overflow-wrap: anywhere; word-break: break-word; line-height: 1.5;")
+            elif col in _wide:
+                _st += (" min-width: 240px; max-width: 380px; white-space: pre-wrap;"
+                        " overflow-wrap: anywhere; word-break: break-word; line-height: 1.45;")
+            elif col == "Material Description":
+                _st += (" min-width: 180px; max-width: 260px; white-space: normal;"
+                        " overflow-wrap: anywhere; font-weight: 500;")
+            _t += f'<td style="{_st}">{cell}</td>'
+        _t += '</tr>'
+    _t += '</tbody></table></div>'
+    st.markdown(_t, unsafe_allow_html=True)
+
+    # Downloads: Excel (all columns) and PowerPoint (selected columns)
+    _stamp = datetime.now().strftime("%Y%m%d")
+    dl1, dl2, dl3 = st.columns(3)
+    with dl1:
+        try:
+            st.download_button(
+                label="📥 Download AP Progress Review (Excel - All Columns)",
+                data=build_ap_review_full_xlsx(view, program_name),
+                file_name=f"ap_progress_review_{program_name}_{_stamp}.xlsx".replace(" ", "_"),
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                width="stretch", key="dl_apr_xlsx")
+        except Exception as _e:
+            st.caption(f"Excel export unavailable: {_e}")
+    # Title for the PPT-layout Excel, e.g. "HIV 4th Q, 2026 Action Plan Progress Review"
+    _xl_prog = ", ".join(prog_f) if prog_f else program_name
+    _xl_period = ""
+    _m = re.match(r"Q([1-4]),\s*(\d{4})", period_label or "")
+    if _m:
+        _xl_period = f"{_m.group(1)}{ {'1': 'st', '2': 'nd', '3': 'rd', '4': 'th'}[_m.group(1)] } Q, {_m.group(2)}"
+    with dl2:
+        try:
+            if not _ensure_pptx():
+                raise ImportError("python-pptx")
+            ppt_view = view.rename(columns={"Material Description": "Material Description"})
+            st.download_button(
+                label="📥 Download AP Progress Review (PowerPoint)",
+                data=build_action_plan_pptx(ppt_view, program_name, col_spec=_PPT_AP_REVIEW_COLS,
+                                            deck_title="AP Progress Review"),
+                file_name=f"ap_progress_review_{program_name}_{_stamp}.pptx".replace(" ", "_"),
+                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                width="stretch", key="dl_apr_pptx")
+        except ImportError:
+            st.caption("PowerPoint export needs the `python-pptx` package (pip install python-pptx).")
+    with dl3:
+        try:
+            st.download_button(
+                label="📥 Download AP Progress Review (Excel - PPT Layout)",
+                data=build_ap_review_xlsx(
+                    view,
+                    f"{_xl_prog} {_xl_period}  Action Plan Progress Review".replace("  ", " ").strip()
+                    if _xl_period else f"{_xl_prog} Action Plan Progress Review"),
+                file_name=f"ap_progress_review_ppt_layout_{program_name}_{_stamp}.xlsx".replace(" ", "_"),
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                width="stretch", key="dl_apr_xlsx_ppt")
+        except Exception as _e:
+            st.caption(f"Excel export unavailable: {_e}")
+
+    # Review analysis of all open action points, below the table
+    _render_ap_review_analysis(df, _clean, _to_date, _current_mos)
 
 
 def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, selected_status):
@@ -5853,17 +7663,24 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
             target_year = latest_row['Year']
 
     # ======================================================================
+    # PROGRESS STATUS / TIMELINESS / URGENCY / CRITICALITY SUMMARY
+    # ======================================================================
+    render_progress_status_summary(sheet_name, selected_quarter, selected_year)
+
+    # White bar sits above the title
+    st.markdown('<div class="filter-row">', unsafe_allow_html=True)
+
+    # ======================================================================
     # HEADER
     # ======================================================================
     if target_quarter and target_year:
-        st.markdown(f"### 📋 {target_quarter}, {target_year} - {program_name} Action Plan Summary Table")
+        st.markdown(f'<h3 class="progress-summary-title">📋 {target_quarter}, {target_year} - {program_name} Action Plan Summary Table</h3>', unsafe_allow_html=True)
     else:
-        st.markdown(f"### 📋 {program_name} Action Plan Summary Table")
+        st.markdown(f'<h3 class="progress-summary-title">📋 {program_name} Action Plan Summary Table</h3>', unsafe_allow_html=True)
 
     # ======================================================================
     # FILTER ROW
     # ======================================================================
-    st.markdown('<div class="filter-row">', unsafe_allow_html=True)
 
     col_filter0, col_filter_mat, col_filter1, col_filter2, col_filter3, col_filter_view = st.columns(6)
 
@@ -5885,13 +7702,19 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
         if target_quarter and target_year and 'Quarter' in _mat_df.columns and 'Year' in _mat_df.columns:
             _mat_df = _mat_df[(_mat_df['Quarter'] == target_quarter)
                               & (_mat_df['Year'].astype(str) == str(target_year))]
-        material_options = ["All"] + sorted(_mat_df['Material'].dropna().astype(str).unique().tolist()) \
-            if 'Material' in _mat_df.columns else ["All"]
-        material_filter = st.selectbox("Material", material_options, key="ap_material_filter")
+        material_options = sorted(_mat_df['Material'].dropna().astype(str).unique().tolist()) \
+            if 'Material' in _mat_df.columns else []
+        # drop stale selections (e.g. after the program filter changed)
+        if "ap_material_filter" in st.session_state:
+            st.session_state["ap_material_filter"] = [
+                m for m in st.session_state["ap_material_filter"] if m in material_options]
+        material_filter = st.multiselect("Material", material_options, key="ap_material_filter",
+                                         placeholder="All")
 
     with col_filter1:
-        status_options = ["All"] + _sort_statuses_reverse(df['Status'].unique().tolist()) if 'Status' in df.columns else ["All"]
-        status_filter = st.selectbox("Status", status_options, key="status_filter_dropdown_ap")
+        status_options = _sort_statuses_reverse(df['Status'].unique().tolist()) if 'Status' in df.columns else []
+        status_filter = st.multiselect("Status", status_options, key="status_filter_dropdown_ap",
+                                       placeholder="All")
 
     with col_filter2:
         all_responsible_bodies = []
@@ -5917,19 +7740,21 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                 organization_groups[org] = []
             organization_groups[org].append(body)
 
-        body_options = ["All"]
+        body_options = []
         for org in ['EPSS', 'MOH', 'MSH_SCS', 'Other']:
             if org in organization_groups and organization_groups[org]:
                 body_options.append(org)
 
-        body_filter = st.selectbox("Responsible Body", body_options, key="body_filter_dropdown")
+        body_filter = st.multiselect("Responsible Body", body_options, key="body_filter_dropdown",
+                                     placeholder="All")
 
     with col_filter3:
-        timeliness_options = ["All", "On Time", "Late", "Overdue", "Not Yet Due"]
-        timeliness_filter = st.selectbox(
+        timeliness_options = ["On Time", "Late", "Overdue", "Not Yet Due"]
+        timeliness_filter = st.multiselect(
             "Timeliness",
             timeliness_options,
-            key="timeliness_filter_dropdown"
+            key="timeliness_filter_dropdown",
+            placeholder="All"
         )
 
     with col_filter_view:
@@ -5946,13 +7771,13 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
     if program_filter:
         filtered_df = filtered_df[filtered_df['Program'].isin(program_filter)]
 
-    if material_filter != "All" and 'Material' in filtered_df.columns:
-        filtered_df = filtered_df[filtered_df['Material'].astype(str) == material_filter]
+    if material_filter and 'Material' in filtered_df.columns:
+        filtered_df = filtered_df[filtered_df['Material'].astype(str).isin(material_filter)]
 
-    if status_filter != "All" and 'Status' in filtered_df.columns:
-        filtered_df = filtered_df[filtered_df['Status'] == status_filter]
+    if status_filter and 'Status' in filtered_df.columns:
+        filtered_df = filtered_df[filtered_df['Status'].isin(status_filter)]
 
-    if body_filter != "All" and 'Responsible Body' in filtered_df.columns:
+    if body_filter and 'Responsible Body' in filtered_df.columns:
         def _row_matches_org(resp_str, org):
             parts = [b.strip() for b in str(resp_str).split(',') if b.strip()]
             for b in parts:
@@ -5966,11 +7791,11 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                     return True
             return False
 
-        if body_filter in ('EPSS', 'MOH', 'MSH_SCS', 'Other'):
-            filtered_df = filtered_df[filtered_df['Responsible Body'].apply(lambda x: _row_matches_org(x, body_filter))]
+        filtered_df = filtered_df[filtered_df['Responsible Body'].apply(
+            lambda x: any(_row_matches_org(x, _o) for _o in body_filter))]
 
-    if timeliness_filter != "All" and '_Timeliness_Filter' in filtered_df.columns:
-        filtered_df = filtered_df[filtered_df['_Timeliness_Filter'] == timeliness_filter]
+    if timeliness_filter and '_Timeliness_Filter' in filtered_df.columns:
+        filtered_df = filtered_df[filtered_df['_Timeliness_Filter'].isin(timeliness_filter)]
 
     if selected_status != "All" and 'Status' in filtered_df.columns:
         filtered_df = filtered_df[filtered_df['Status'] == selected_status]
@@ -6089,6 +7914,12 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
         axis=1
     )
 
+    display_df['Criticality'] = display_df.apply(
+        lambda r: compute_criticality(
+            r.get('Level of Urgency', ''), r.get('Timeliness', ''), r.get('Status', '')),
+        axis=1
+    )
+
     def calculate_current_pmos(row):
         tmos = row.get('Current TMOS', 'N/A')
         nmos = row.get('Current NMOS', 'N/A')
@@ -6142,11 +7973,12 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
         'Level of Urgency',
         'Status Display',
         'Timeliness',
+        'Criticality',
         'Current NMOS',
         'Current PMOS',
         'Current TMOS'
     ]
-    cols_to_display = [c for c in cols_to_display if c in display_df.columns or c in ('Status Display', 'Timeliness')]
+    cols_to_display = [c for c in cols_to_display if c in display_df.columns or c in ('Status Display', 'Timeliness', 'Criticality')]
 
     view_mode = st.session_state.get("followup_view_mode", "Table")
 
@@ -6157,6 +7989,8 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                 html_table += '<th style="font-family: Times New Roman, Times, serif !important; font-size: 15px; width: 9%;">Status</th>'
             elif col == 'Timeliness':
                 html_table += '<th style="font-family: Times New Roman, Times, serif !important; font-size: 15px; width: 12%; text-align: center;">Timeliness</th>'
+            elif col == 'Criticality':
+                html_table += '<th style="font-family: Times New Roman, Times, serif !important; font-size: 15px; width: 9%; text-align: center;">Criticality</th>'
             elif col == 'Material':
                 html_table += '<th style="font-family: Times New Roman, Times, serif !important; font-size: 15px; width: 12%;">Material</th>'
             elif col == 'NMOS':
@@ -6187,7 +8021,9 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                 if col == 'Status Display':
                     html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center;">{row[col]}</td>'
                 elif col == 'Timeliness':
-                    html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center; white-space: nowrap;">{row.get(col, "")}</td>'
+                    html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center; white-space: nowrap;">{_timeliness_badge_html(row.get(col, ""))}</td>'
+                elif col == 'Criticality':
+                    html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center; white-space: nowrap;">{_criticality_badge_html(row.get(col, ""))}</td>'
                 elif col == 'Material':
                     html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; font-weight: 500;">{row.get(col, "")}</td>'
                 elif col == 'NMOS':
@@ -6203,7 +8039,7 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                 elif col == 'Due Date':
                     html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center; white-space: nowrap;">{row.get(col, "")}</td>'
                 elif col == 'Level of Urgency':
-                    html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center;">{row.get(col, "") or ""}</td>'
+                    html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px; text-align: center;">{_urgency_badge_html(row.get(col, "") or "")}</td>'
                 else:
                     html_table += f'<td style="font-family: Times New Roman, Times, serif !important; font-size: 14px;">{row.get(col, "")}</td>'
             html_table += '</tr>'
@@ -6234,43 +8070,57 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
             ))
         _render_stock_style_cards(_cards)
 
-    output = BytesIO()
-    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        _exp_cols = [
-            'Material', 'NMOS', 'Purchase Order', 'Order Quantity',
-            'Identified Problem', 'Action Point', 'Responsible Body',
-            'Due Date', 'Level of Urgency', 'Status', 'Timeliness', 'Current NMOS', 'Current PMOS', 'Current TMOS'
-        ]
-        if 'Level of Urgency' not in display_df.columns:
-            display_df['Level of Urgency'] = ''
-        df_to_export = display_df[_exp_cols].copy()
-        df_to_export_clean = clean_dataframe_for_excel(df_to_export)
-        df_to_export_clean.to_excel(writer, index=False, sheet_name='Action Plan')
-    excel_data = output.getvalue()
+    if 'Level of Urgency' not in display_df.columns:
+        display_df['Level of Urgency'] = ''
 
-    _dl_xlsx_col, _dl_pptx_col = st.columns(2)
-    with _dl_xlsx_col:
-        st.download_button(
-            label="📥 Download Detailed Action Plan (XLSX)",
-            data=excel_data,
-            file_name=f"detailed_action_plan_{sheet_name}_{datetime.now().strftime('%Y%m%d')}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width='stretch'
-        )
-    with _dl_pptx_col:
+    # --- Downloads side by side: Excel (smart, all columns) | Expert Action Plan PPT | Update Action Plan PPT ---
+    _dl_excel_col, _dl_expert_col, _dl_update_col = st.columns(3)
+    _ppt_title = ", ".join(program_filter) if program_filter else "All Programs"
+    _ppt_stamp = datetime.now().strftime('%Y%m%d')
+    _ppt_mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+    with _dl_excel_col:
         try:
-            _ppt_title = ", ".join(program_filter) if program_filter else "All Programs"
-            pptx_data = build_action_plan_pptx(display_df, _ppt_title)
+            _xl_period = f"{target_quarter} {target_year}" if (target_quarter and target_year) else ""
             st.download_button(
-                label="📥 Download Action Plan Table (PowerPoint)",
-                data=pptx_data,
-                file_name=f"action_plan_table_{sheet_name}_{datetime.now().strftime('%Y%m%d')}.pptx",
-                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                label="📥 Download AP Dashboard (Excel)",
+                data=build_followup_xlsx(display_df, _ppt_title, _xl_period),
+                file_name=f"action_plan_follow_up_{sheet_name}_{_ppt_stamp}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 width='stretch',
-                key="dl_action_plan_pptx"
+                key="dl_followup_xlsx"
             )
-        except ImportError:
-            st.caption("PowerPoint export needs the `python-pptx` package (pip install python-pptx).")
+        except Exception as _xl_err:
+            st.caption(f"Excel export unavailable: {_xl_err}")
+
+    try:
+        if not _ensure_pptx():
+            raise ImportError("python-pptx")
+        with _dl_expert_col:
+            st.download_button(
+                label="📥 Download Expert Action Plan (PowerPoint)",
+                data=build_action_plan_pptx(display_df, _ppt_title,
+                                            col_spec=_PPT_EXPERT_PLAN_COLS,
+                                            deck_title="Expert Action Plan",
+                                            urgency_row_color=True),
+                file_name=f"expert_action_plan_{sheet_name}_{_ppt_stamp}.pptx",
+                mime=_ppt_mime,
+                width='stretch',
+                key="dl_expert_action_plan_pptx"
+            )
+        with _dl_update_col:
+            st.download_button(
+                label="📥 Download Update Action Plan (PowerPoint)",
+                data=build_action_plan_pptx(display_df, _ppt_title,
+                                            deck_title="Update Action Plan",
+                                            timeliness_cell_color=True),
+                file_name=f"update_action_plan_{sheet_name}_{_ppt_stamp}.pptx",
+                mime=_ppt_mime,
+                width='stretch',
+                key="dl_update_action_plan_pptx"
+            )
+    except ImportError:
+        st.caption("PowerPoint export needs the `python-pptx` package (pip install python-pptx).")
 
     st.markdown("---")
 
@@ -6280,7 +8130,7 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
     selected_program_names = program_filter if program_filter else ["All Programs"]
     program_title = ", ".join(selected_program_names)
 
-    st.markdown(f"### 📊 {program_title} Action Plan Status and Timeliness Distribution")
+    st.markdown(f'<h3 class="progress-summary-title">📊 {program_title} Action Plan Status and Timeliness Distribution</h3>', unsafe_allow_html=True)
 
     status_labels = ['Pending', 'Not Completed', 'Partially Completed', 'Completed']
     status_values = [pending, not_completed, partial, completed]
@@ -6408,6 +8258,8 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
     # ======================================================================
     # BAR CHARTS — Program & Organization - GRID LINES REMOVED
     # ======================================================================
+    st.markdown(f'<h3 class="progress-summary-title">📊 {program_title} Action Points by Program and Organization</h3>', unsafe_allow_html=True)
+
     col_bar1, col_bar2 = st.columns(2)
 
     with col_bar1:
@@ -6500,9 +8352,14 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                     return 'Other'
 
             org_counts = {}
-            for body in all_bodies:
-                org = get_organization(body)
-                org_counts[org] = org_counts.get(org, 0) + 1
+            for body_str in filtered_df['Responsible Body'].dropna():
+                bodies = [b.strip() for b in body_str.split(',') if b.strip()]
+                seen_orgs = set()
+                for body in bodies:
+                    org = get_organization(body)
+                    seen_orgs.add(org)
+                for org in seen_orgs:
+                    org_counts[org] = org_counts.get(org, 0) + 1
 
             org_df = pd.DataFrame(list(org_counts.items()), columns=['Organization', 'Count'])
             org_df['Percentage'] = (org_df['Count'] / total * 100).round(1)
@@ -6629,7 +8486,7 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
                 })
 
         if orgs_with_data:
-            st.markdown("### 🥧 Organization Status Distribution")
+            st.markdown(f'<h3 class="progress-summary-title">🥧 {program_title} Organization Action Plan Status Distribution</h3>', unsafe_allow_html=True)
             pie_cols = st.columns(len(orgs_with_data))
 
             pie_colors = ['#28a745', '#2e86c1', '#ffc107']
@@ -6689,7 +8546,10 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
         st.markdown("---")
 
     epss_body_set = sorted({b for b in all_bodies if _org_of(b) == 'EPSS'})
-    epss_total = sum(1 for b in all_bodies if _org_of(b) == 'EPSS')
+    epss_total = sum(
+        1 for body_str in filtered_df['Responsible Body'].dropna()
+        if any(_org_of(b.strip()) == 'EPSS' for b in body_str.split(',') if b.strip())
+    )
 
     if epss_total > 0 and all_bodies:
         st.markdown("### 📊 EPSS Detailed Breakdown")
@@ -6722,101 +8582,124 @@ def render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year, se
 
         if epss_detail_data:
             epss_detail_df = pd.DataFrame(epss_detail_data)
+            _TNR = 'Times New Roman, Times, serif'
+
+            # ---- controls
+            _ec1, _ec2 = st.columns(2)
+            with _ec1:
+                _epss_sort = st.selectbox(
+                    "Sort bodies by",
+                    ["Most action points", "Lowest completion rate", "Highest completion rate", "Most pending", "Name (A-Z)"],
+                    key="epss_breakdown_sort")
+            with _ec2:
+                _epss_metric = st.radio("Show as", ["Percentage", "Count"], horizontal=True,
+                                        key="epss_breakdown_metric")
+
+            _sorters = {
+                "Most action points":      (['Total', 'Body'], [False, True]),
+                "Lowest completion rate":  (['Completed %', 'Total'], [True, False]),
+                "Highest completion rate": (['Completed %', 'Total'], [False, False]),
+                "Most pending":            (['Pending', 'Total'], [False, False]),
+                "Name (A-Z)":              (['Body'], [True]),
+            }
+            _sk, _sa = _sorters[_epss_sort]
+            epss_detail_df = epss_detail_df.sort_values(_sk, ascending=_sa).reset_index(drop=True)
+
+            # ---- auto insight line
+            _t_all = int(epss_detail_df['Total'].sum())
+            _c_all = int(epss_detail_df['Completed'].sum())
+            _p_all = int(epss_detail_df['Pending'].sum())
+            _rate_all = (_c_all / _t_all * 100) if _t_all else 0
+            _worst = epss_detail_df.sort_values(['Completed %', 'Total'], ascending=[True, False]).iloc[0]
+            _best = epss_detail_df.sort_values(['Completed %', 'Total'], ascending=[False, False]).iloc[0]
+            _most_pend = epss_detail_df.sort_values(['Pending', 'Total'], ascending=[False, False]).iloc[0]
+            _insight = (
+                f"<b>{_t_all}</b> EPSS action points across <b>{len(epss_detail_df)}</b> bodies &nbsp;|&nbsp; "
+                f"overall completion <b style='color:#28a745;'>{_rate_all:.0f}%</b> ({_c_all}/{_t_all}) &nbsp;|&nbsp; "
+                f"pending <b style='color:#b8860b;'>{_p_all}</b>"
+            )
+            _detail = []
+            if len(epss_detail_df) > 1:
+                _detail.append(f"🏆 Best: <b>{_html.escape(str(_best['Body']))}</b> ({_best['Completed %']:.0f}% completed)")
+                _detail.append(f"⚠️ Needs attention: <b>{_html.escape(str(_worst['Body']))}</b> ({_worst['Completed %']:.0f}% completed)")
+            if _most_pend['Pending'] > 0:
+                _detail.append(f"⏳ Most pending: <b>{_html.escape(str(_most_pend['Body']))}</b> ({int(_most_pend['Pending'])})")
+            st.markdown(
+                f"<div style=\"background:#eaf2f8;border-left:5px solid #2e86c1;border-radius:8px;padding:10px 14px;"
+                f"font-family:{_TNR};font-size:14px;margin-bottom:8px;\">{_insight}"
+                + ("<br>" + " &nbsp;|&nbsp; ".join(_detail) if _detail else "") + "</div>",
+                unsafe_allow_html=True)
+
+            # ---- chart: horizontal stacked bars, labelled only where there is something to show
+            _as_pct = (_epss_metric == "Percentage")
+            _cats = [f"{b}  (n={t})" for b, t in zip(epss_detail_df['Body'], epss_detail_df['Total'])]
+            statuses = ['Completed', 'Not Completed', 'Pending']
+            status_colors_bar = {'Completed': '#28a745', 'Not Completed': '#2e86c1', 'Pending': '#ffc107'}
+            label_colors = {'Completed': 'white', 'Not Completed': 'white', 'Pending': '#333'}
 
             fig_epss = go.Figure()
-
-            statuses = ['Completed', 'Not Completed', 'Pending']
-            status_colors_bar = {
-                'Completed': '#28a745',
-                'Not Completed': '#2e86c1',
-                'Pending': '#ffc107'
-            }
-
             for status in statuses:
-                epss_tip_labels = [
-                    f"{pct:.0f}% ({cnt})"
-                    for pct, cnt in zip(epss_detail_df[f'{status} %'], epss_detail_df[status])
+                _cnt = epss_detail_df[status]
+                _pct = epss_detail_df[f'{status} %']
+                _vals = _pct if _as_pct else _cnt
+                _txt = [
+                    ("" if c == 0 else (f"{p:.0f}% ({c})" if _as_pct else f"{c}"))
+                    for p, c in zip(_pct, _cnt)
                 ]
-
                 fig_epss.add_trace(go.Bar(
                     name=status,
-                    x=epss_detail_df['Body'],
-                    y=epss_detail_df[f'{status} %'],
-                    marker_color=status_colors_bar.get(status, '#666'),
-                    text=epss_tip_labels,
-                    textposition='outside',
-                    textfont=dict(size=11, color='#1a5276', family='Times New Roman, Times, serif'),
-                    hovertemplate='<b>%{x}</b><br>%{fullData.name}: %{y:.1f}%<br>Count: %{customdata}<extra></extra>',
-                    customdata=epss_detail_df[status],
-                    cliponaxis=False
+                    y=_cats,
+                    x=_vals,
+                    orientation='h',
+                    marker_color=status_colors_bar[status],
+                    text=_txt,
+                    textposition='inside',
+                    insidetextanchor='middle',
+                    textfont=dict(size=12, color=label_colors[status], family=_TNR),
+                    customdata=list(zip(_cnt, _pct)),
+                    hovertemplate='<b>%{y}</b><br>' + status + ': %{customdata[0]} (%{customdata[1]:.1f}%)<extra></extra>',
                 ))
 
             fig_epss.update_layout(
-                title=dict(
-                    text="EPSS Detailed Breakdown by Body",
-                    font=dict(size=16, color='#1a5276', family='Times New Roman, Times, serif')
-                ),
-                xaxis_title=dict(text="EPSS Body", font=dict(size=13, family='Times New Roman, Times, serif')),
-                yaxis_title=dict(text="Percentage (%)", font=dict(size=13, family='Times New Roman, Times, serif')),
+                title=dict(text="EPSS Detailed Breakdown by Body",
+                           font=dict(size=16, color='#1a5276', family=_TNR)),
                 barmode='stack',
-                height=400,
-                legend=dict(
-                    orientation='h',
-                    yanchor='bottom',
-                    y=1.02,
-                    xanchor='center',
-                    x=0.5,
-                    font=dict(size=12, family='Times New Roman, Times, serif')
-                ),
+                height=max(280, 62 * len(_cats) + 140),
+                legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='center', x=0.5,
+                            font=dict(size=12, family=_TNR)),
                 xaxis=dict(
-                    tickfont=dict(size=11, family='Times New Roman, Times, serif'),
-                    showgrid=False,
-                    showline=True,
-                    linecolor='#333',
-                    linewidth=1.5
+                    title=dict(text="Percentage of action points" if _as_pct else "Number of action points",
+                               font=dict(size=13, family=_TNR)),
+                    tickfont=dict(size=11, family=_TNR),
+                    showgrid=False, showline=True, linecolor='#333', linewidth=1.5,
+                    **(dict(range=[0, 100], ticksuffix='%', tickformat='.0f') if _as_pct else dict(rangemode='tozero', dtick=1 if int(epss_detail_df['Total'].max()) <= 10 else None)),
                 ),
-                yaxis=dict(
-                    tickfont=dict(size=11, family='Times New Roman, Times, serif'),
-                    showgrid=False, # GRID REMOVED
-                    showline=True,
-                    linecolor='#333',
-                    linewidth=1.5,
-                    range=[0, 115],
-                    tickformat='.0f',
-                    ticksuffix='%'
-                ),
+                yaxis=dict(autorange='reversed', tickfont=dict(size=12, family=_TNR),
+                           showline=True, linecolor='#333', linewidth=1.5),
                 plot_bgcolor='white',
-                margin=dict(l=50, r=30, t=80, b=50),
-                font=dict(family='Times New Roman, Times, serif')
+                margin=dict(l=20, r=30, t=80, b=50),
+                font=dict(family=_TNR),
             )
+            st.plotly_chart(fig_epss, width='stretch', config={'displayModeBar': 'hover'},
+                            key="epss_breakdown_chart")
 
-            for i, row in epss_detail_df.iterrows():
-                fig_epss.add_annotation(
-                    x=row['Body'],
-                    y=112,
-                    text=f"n={row['Total']}",
-                    showarrow=False,
-                    font=dict(size=11, color='#1a5276', family='Times New Roman, Times, serif', weight='bold'),
-                    bgcolor='rgba(255,255,255,0.9)',
-                    bordercolor='#ccc',
-                    borderwidth=1,
-                    borderpad=4
-                )
-
-            st.plotly_chart(
-                fig_epss,
-                width='stretch',
-                config={'displayModeBar': 'hover'}
-            )
-
+            # ---- table: progress bars, sortable, same order as the chart
             st.markdown("#### EPSS Summary Table")
-            epss_display = epss_detail_df.copy()
-            epss_display['Completed %'] = epss_display['Completed %'].round(1)
-            epss_display['Not Completed %'] = epss_display['Not Completed %'].round(1)
-            epss_display['Pending %'] = epss_display['Pending %'].round(1)
-            epss_display = epss_display[['Body', 'Total', 'Completed', 'Completed %', 'Not Completed', 'Not Completed %', 'Pending', 'Pending %']]
-            epss_display.columns = ['Body', 'Total', 'Completed', 'Completed %', 'Not Completed', 'Not Completed %', 'Pending', 'Pending %']
-            st.dataframe(epss_display, width='stretch', hide_index=True)
+            epss_display = epss_detail_df[['Body', 'Total', 'Completed', 'Completed %', 'Not Completed',
+                                           'Not Completed %', 'Pending', 'Pending %']].copy()
+            for _pc in ('Completed %', 'Not Completed %', 'Pending %'):
+                epss_display[_pc] = epss_display[_pc].round(1)
+            try:
+                _pcfg = lambda label: st.column_config.ProgressColumn(label, min_value=0, max_value=100, format="%.0f%%")
+                st.dataframe(
+                    epss_display, width='stretch', hide_index=True,
+                    column_config={
+                        'Completed %': _pcfg("Completed %"),
+                        'Not Completed %': _pcfg("Not Completed %"),
+                        'Pending %': _pcfg("Pending %"),
+                    })
+            except Exception:
+                st.dataframe(epss_display, width='stretch', hide_index=True)
 
             st.markdown("---")
 
@@ -7886,6 +9769,43 @@ def _build_yearly_inputs(issue_pivot):
 # ============================================================================
 # MONTHLY DETAIL  (order: metrics → All-Models table → forecast chart → breakdown)
 # ============================================================================
+_MODEL_INFO = {
+    "SMA": ("Simple Moving Average",
+            "Averages the last few periods with equal weight, so the forecast is a flat line at the recent average.",
+            "stable demand with no clear trend or seasonality"),
+    "EMA": ("Exponential Moving Average",
+            "Like SMA but recent periods carry more weight, so it reacts faster to recent changes.",
+            "demand that shifts gradually and recent months matter most"),
+    "SES": ("Simple Exponential Smoothing",
+            "Smooths the series into one level estimate (alpha controls how fast it adapts) and projects it flat.",
+            "level demand with random noise, no trend or seasonality"),
+    "DES": ("Double Exponential Smoothing (Holt)",
+            "Smooths the level and the trend, so the forecast keeps rising or falling along the recent slope.",
+            "demand with a steady upward or downward trend"),
+    "TES": ("Triple Exponential Smoothing (Holt-Winters)",
+            "Smooths level, trend and seasonal pattern, so the forecast repeats the seasonal shape.",
+            "demand with a repeating seasonal cycle (needs enough history)"),
+    "ARIMA": ("ARIMA",
+              "Statistical model that forecasts from the series' own past values and past errors after removing trend by differencing.",
+              "demand with autocorrelation or trend but no strong seasonality"),
+    "SARIMA": ("Seasonal ARIMA",
+               "ARIMA plus a seasonal component, so it captures both autocorrelation and a repeating seasonal cycle.",
+               "demand with both autocorrelation and clear seasonality"),
+}
+
+
+def _render_model_interpretation(af, hv, best_model=None, period="month"):
+    """Compact model key (abbreviation - full name) shown under 'All Models Forecast Comparison'."""
+    if not af:
+        return
+    items = []
+    for mn in af.keys():
+        if mn in _MODEL_INFO:
+            items.append(f"**{mn}** - {_MODEL_INFO[mn][0]}")
+    if items:
+        st.markdown("  \n".join(items))
+
+
 def _render_single_monthly_detail(d, material):
     """Full per-material monthly forecast UI."""
     import matplotlib.pyplot as plt
@@ -7920,6 +9840,7 @@ def _render_single_monthly_detail(d, material):
                 "Max Month": f"{f.get('max', 0):,.0f}",
             })
         st.dataframe(pd.DataFrame(rows2), width='stretch', hide_index=True)
+        _render_model_interpretation(af, hv, best_model, period="month")
     else:
         st.info("No forecasts available.")
 
@@ -8078,6 +9999,7 @@ def _render_single_yearly_detail(d, material):
                 "Parameters": f.get("params", "-"),
             })
         st.dataframe(pd.DataFrame(rows2), width='stretch', hide_index=True)
+        _render_model_interpretation(af, hv, best_model, period="year")
     else:
         st.info("No forecasts available.")
 
@@ -8250,11 +10172,27 @@ def _clickable_card(key, card_html, kind, value):
                   on_click=_toggle_summary_card, args=(kind, value))
 
 
+_URGENCY_ICONS = {'High': '🔴', 'Medium': '🟡', 'Low': '🔵'}
+
+
 def render_summary_card_table(df_records, kind, value):
     """Table (or cards, following the sidebar view) for the clicked summary card."""
     if kind == 'status':
         sub = df_records[df_records['Status'] == value]
         label = f"{value} Action Points"
+    elif kind == 'urgency':
+        sub = df_records[df_records['_Urgency'] == value]
+        icon = _URGENCY_ICONS.get(value, '🚦')
+        label = f"{icon} {value} Urgency Action Points"
+    elif kind == 'criticality':
+        # Ensure _Criticality is computed if the caller didn't add it yet
+        if '_Criticality' not in df_records.columns:
+            df_records = df_records.copy()
+            df_records['_Criticality'] = df_records.apply(
+                lambda r: compute_criticality(r.get('Level of Urgency', ''), r.get('_Timeliness', ''), r.get('Status')), axis=1)
+        sub = df_records[df_records['_Criticality'] == value]
+        icon = _CRITICALITY_ICON.get(value, '🎯')
+        label = f"{icon} {value} Criticality Action Points"
     else:
         sub = df_records[df_records['_Timeliness'] == value]
         label = f"{_SUMMARY_TIMELINESS_ICONS.get(value, '')} {value} Action Points"
@@ -8262,7 +10200,7 @@ def render_summary_card_table(df_records, kind, value):
 
     c_title, c_close = st.columns([6, 1])
     with c_title:
-        st.markdown(f"### 📋 {label} ({len(sub)})")
+        st.markdown(f'<h3 class="progress-summary-title">📋 {label} ({len(sub)})</h3>', unsafe_allow_html=True)
     with c_close:
         st.button("✖ Close", key="summary_card_close", width='stretch',
                   on_click=_close_summary_card)
@@ -8299,8 +10237,9 @@ def render_summary_card_table(df_records, kind, value):
                     <div class="responsible full-width">
                         <span><strong>👤 Responsible:</strong> {esc(r.get('Responsible Body'))}</span>
                         <span><strong>📅 Due:</strong> {esc(_fmt_date_pretty(r.get('Due Date')))}</span>
-                        <span><strong>🚦 Urgency:</strong> {esc(r.get('Level of Urgency'))}</span>
+                        <span><strong>🚦 Urgency:</strong> {_urgency_badge_html(r.get('Level of Urgency'))}</span>
                         <span><strong>⏱️ Timeliness:</strong> {_SUMMARY_TIMELINESS_ICONS.get(t, '')} {esc(t)}</span>
+                        <span><strong>🎯 Criticality:</strong> {_criticality_badge_html(compute_criticality(r.get('Level of Urgency', ''), t, r.get('Status')))}</span>
                     </div>
                 </div>
             </div>
@@ -8308,7 +10247,7 @@ def render_summary_card_table(df_records, kind, value):
         st.markdown('</div>', unsafe_allow_html=True)
     else:
         cols = ['Material', 'Program', 'NMOS', 'Purchase Order', 'Order Quantity', 'Identified Problem',
-                'Action Point', 'Responsible Body', 'Due Date', 'Level of Urgency', 'Completion Date', 'Status', 'Timeliness']
+                'Action Point', 'Responsible Body', 'Due Date', 'Level of Urgency', 'Completion Date', 'Status', 'Timeliness', 'Criticality']
         head = ''.join(f'<th style="{f} font-size:15px;">{c}</th>' for c in cols)
         body = []
         for _, r in sub.iterrows():
@@ -8318,6 +10257,7 @@ def render_summary_card_table(df_records, kind, value):
             except Exception:
                 nmos = esc(nmos)
             t = r['_Timeliness']
+            _crit_val = compute_criticality(r.get('Level of Urgency', ''), t, r.get('Status'))
             cells = [
                 f'<td style="{f} font-weight:500;">{esc(r.get("Material"))}</td>',
                 f'<td style="{f}">{esc(r.get("Program"))}</td>',
@@ -8328,10 +10268,11 @@ def render_summary_card_table(df_records, kind, value):
                 f'<td style="{f} min-width:200px;">{esc(r.get("Action Point"))}</td>',
                 f'<td style="{f}">{esc(r.get("Responsible Body"))}</td>',
                 f'<td style="{f} text-align:center; white-space:nowrap;">{esc(_fmt_date_pretty(r.get("Due Date")))}</td>',
-                f'<td style="{f} text-align:center;">{esc(r.get("Level of Urgency"))}</td>',
+                f'<td style="{f} text-align:center;">{_urgency_badge_html(r.get("Level of Urgency"))}</td>',
                 f'<td style="{f} text-align:center; white-space:nowrap;">{esc(_fmt_date_pretty(r.get("Completion Date")))}</td>',
                 f'<td style="{f} text-align:center;">{_badge(r.get("Status"))}</td>',
                 f'<td style="{f} text-align:center; white-space:nowrap;">{_SUMMARY_TIMELINESS_ICONS.get(t, "")} {esc(t)}</td>',
+                f'<td style="{f} text-align:center;">{_criticality_badge_html(_crit_val)}</td>',
             ]
             body.append('<tr>' + ''.join(cells) + '</tr>')
         st.markdown(
@@ -8340,9 +10281,15 @@ def render_summary_card_table(df_records, kind, value):
             unsafe_allow_html=True
         )
 
+    # Ensure _Criticality is on sub for export
+    if '_Criticality' not in sub.columns:
+        sub = sub.copy()
+        sub['_Criticality'] = sub.apply(
+            lambda r: compute_criticality(r.get('Level of Urgency', ''), r.get('_Timeliness', ''), r.get('Status')), axis=1)
     export_cols = ['Material', 'Program', 'NMOS', 'Purchase Order', 'Order Quantity', 'Identified Problem',
-                   'Action Point', 'Responsible Body', 'Due Date', 'Level of Urgency', 'Completion Date', 'Status', '_Timeliness']
-    export_df = sub[[c for c in export_cols if c in sub.columns]].rename(columns={'_Timeliness': 'Timeliness'}).copy()
+                   'Action Point', 'Responsible Body', 'Due Date', 'Level of Urgency', 'Completion Date', 'Status', '_Timeliness', '_Criticality']
+    export_df = sub[[c for c in export_cols if c in sub.columns]].rename(
+        columns={'_Timeliness': 'Timeliness', '_Criticality': 'Criticality'}).copy()
     for dc in ('Due Date', 'Completion Date'):
         if dc in export_df.columns:
             export_df[dc] = export_df[dc].apply(_fmt_date_pretty)
@@ -9063,9 +11010,9 @@ def render_chatbot(sheet_name, selected_quarter, selected_year, action_df, df_fi
 
 
 # ============================================================================
-# SELECTION PANEL (sidebar, above Main Tabs)
+# SELECTION PANEL (sidebar, below Main Tabs)
 # ============================================================================
-def _render_selection_panel():
+def _render_selection_panel(program_only=False):
     sheet_id_amc = "14VvZ7IyOmpM4SZrY5_ArHDgLkeFN4inW"
     google_sheets = load_google_sheets(sheet_id_amc)
 
@@ -9118,6 +11065,11 @@ def _render_selection_panel():
         else:
             sheet_name = MULTI_SEP.join([p for p in _prog_choices if p in _chosen])
         st.session_state.selected_program = sheet_name
+
+        if program_only:
+            # Demand Forecasting Tool: Program is the only selector
+            st.session_state.selected_subcategory = "All"
+            return sheet_name, "All", "All", "All"
 
         col_idx = 1
         if len(_chosen) == 1 and _chosen[0] in PROGRAM_HIERARCHY and PROGRAM_HIERARCHY[_chosen[0]]["is_parent"]:
@@ -9221,7 +11173,7 @@ def main():
     if 'summary_card_sel' not in st.session_state:
         st.session_state.summary_card_sel = None
     if 'current_page' not in st.session_state:
-        st.session_state.current_page = "Historical Data"
+        st.session_state.current_page = "Action Plan Dashboard"
 
     inject_custom_css()
     inject_javascript()
@@ -9246,12 +11198,12 @@ def main():
         render_admin_page()
         st.stop()
 
-    # Narrow gap between sidebar and main panel — main tool only
+    # Small gap between sidebar and main panel — main tool only
     # (login, profile and admin pages keep their normal margins)
     st.markdown("""
     <style>
     [data-testid="stMainBlockContainer"], .block-container {
-        padding-left: 1rem !important;
+        padding-left: 3.2rem !important;
         padding-right: 1rem !important;
         padding-top: 0.5rem !important;
     }
@@ -9311,27 +11263,18 @@ def main():
             # the module is chosen in the shell's "Modules" list
             active_section = st.session_state.get("active_section", "supply_planning")
 
-        # ---------------- GROUP 1a: SELECTION (above Main Tabs) ----------------
-        if _EMB and active_section == "forecasting":
-            st.markdown("#### Demand Forecasting Tool")
-            sheet_name, subcategory_filter, selected_quarter, selected_year = "All", "All", "All", "All"
-            st.session_state.selected_program = "All"
-        else:
-            sheet_name, subcategory_filter, selected_quarter, selected_year = _render_selection_panel()
-
-        st.markdown('<div style="margin-top: 14px;"></div>', unsafe_allow_html=True)
-
-        # ---------------- GROUP 1b: MAIN TABS ----------------
+        # ---------------- GROUP 1a: MAIN TABS ----------------
         MAIN_TABS_ALL = [
+            ("AP Dashboard", "Action Plan Dashboard"),
             ("Historical Data", "Historical Data"),
             ("Expert Action Plan", "Expert Action Plan"),
-            ("Action Plan Follow Up", "Action Plan Follow Up"),
-            ("System Generated Action Plan", "System Generated Action Plan"),
+            ("AP Progress Review", "AP Progress Review"),
+            ("System Action Plan", "System Generated Action Plan"),
         ]
 
         available_main_tabs = []
         if active_section == "supply_planning":
-            _user_tabs = get_user_tab_access()
+            _user_tabs = _expand_legacy_tabs(get_user_tab_access())
             if _user_tabs and "All" not in _user_tabs:
                 available_main_tabs = [(l, k) for l, k in MAIN_TABS_ALL if k in _user_tabs]
             else:
@@ -9353,6 +11296,14 @@ def main():
                     st.caption("No tabs assigned. Contact your administrator.")
         else:
             st.session_state.current_page = "Forecasting"
+
+        st.markdown('<div style="margin-top: 14px;"></div>', unsafe_allow_html=True)
+
+        # ---------------- GROUP 1b: SELECTION (below Main Tabs) ----------------
+        if _EMB and active_section == "forecasting":
+            sheet_name, subcategory_filter, selected_quarter, selected_year = _render_selection_panel(program_only=True)
+        else:
+            sheet_name, subcategory_filter, selected_quarter, selected_year = _render_selection_panel()
 
         if not _EMB:
             # Spacer pushes Admin & Account toward the bottom of the sidebar
@@ -9396,133 +11347,6 @@ def main():
     if df_filtered.empty:
         st.error("No data available for the selected filters.")
         st.stop()
-
-    # ============================================================
-    # PROGRESS SUMMARY (supply-planning only)
-    # ============================================================
-    records = load_expert_plan_records(
-        sheet_name if sheet_name != "All" else None,
-        selected_quarter if selected_quarter != "All" else None,
-        selected_year if selected_year != "All" else None
-    )
-
-    if records and active_section == "supply_planning":
-        df_records = pd.DataFrame(records)
-        if 'Status' in df_records.columns and 'Quarter' in df_records.columns and 'Year' in df_records.columns:
-            quarter_order = {'Q1': 1, 'Q2': 2, 'Q3': 3, 'Q4': 4}
-            df_records['Quarter_Sort'] = df_records['Year'].astype(str) + df_records['Quarter'].map(quarter_order).astype(str)
-            latest_quarter_val = df_records.loc[df_records['Quarter_Sort'].idxmax()]['Quarter']
-            latest_year_val = df_records.loc[df_records['Quarter_Sort'].idxmax()]['Year']
-
-            df_records = df_records[(df_records['Quarter'] == latest_quarter_val) & (df_records['Year'] == latest_year_val)]
-
-            df_records = df_records.copy()
-            df_records['_Timeliness'] = df_records.apply(
-                lambda r: _timeliness_label(r.get('Status'), r.get('Due Date'), r.get('Completion Date')), axis=1)
-
-            total = len(df_records)
-            completed = len(df_records[df_records['Status'] == 'Completed'])
-            ongoing = len(df_records[df_records['Status'] == 'Ongoing'])
-            partial = len(df_records[df_records['Status'] == 'Partially Completed'])
-            pending = len(df_records[df_records['Status'] == 'Pending'])
-            initiated = len(df_records[df_records['Status'] == 'Initiated'])
-            completion_rate = (completed / total * 100) if total else 0
-
-            _on_time = int((df_records['_Timeliness'] == 'On Time').sum())
-            _late = int((df_records['_Timeliness'] == 'Late').sum())
-            _overdue = int((df_records['_Timeliness'] == 'Overdue').sum())
-            _not_yet_due = int((df_records['_Timeliness'] == 'Not Yet Due').sum())
-
-            on_time_rate = (_on_time / total * 100) if total else 0
-
-            program_display = sheet_name if sheet_name != "All" else "All Programs"
-
-            st.markdown(f"""
-            <div class="progress-summary-container">
-                <h3 class="progress-summary-title">📊 {program_display} - {latest_quarter_val} {latest_year_val} Progress Status and Timeliness Summary</h3>
-            </div>
-            """, unsafe_allow_html=True)
-
-            def status_card_html(label, count, status, card_class, icon, is_active=False):
-                active_class = "active" if is_active else ""
-                return f"""
-                <div class="progress-status-card {card_class} {active_class}" data-status="{status}">
-                    <div class="status-icon">{icon}</div>
-                    <div class="status-number">{count}</div>
-                    <div class="status-label">{label}</div>
-                </div>
-                """
-
-            _sel = st.session_state.get('summary_card_sel')
-
-            # Status Summary — total + completion rate as plain text (no Total card)
-            st.markdown(f"""
-            <div class="progress-summary-container" style="margin-top: 5px;">
-                <h4 class="progress-summary-title" style="font-size: 16px;">📋 Status Summary
-                    <span style="font-size: 14px; font-weight: 500; color: #555;">
-                        — Total Action Points: <b style="color: #1a5276;">{total}</b>
-                        &nbsp;|&nbsp; ✅ Completion Rate: <b style="color: #28a745;">{completion_rate:.0f}%</b> ({completed}/{total})
-                    </span>
-                </h4>
-            </div>
-            """, unsafe_allow_html=True)
-
-            col1, col2, col3, col4, col5 = st.columns(5)
-            _status_cards = [
-                (col1, "Completed", completed, "card-completed", "✅"),
-                (col2, "Partially Completed", partial, "card-partial", "🔶"),
-                (col3, "Ongoing", ongoing, "card-ongoing", "🔄"),
-                (col4, "Pending", pending, "card-pending", "⏳"),
-                (col5, "Initiated", initiated, "card-initiated", "🚀"),
-            ]
-            for _col, _label, _count, _cls, _icon in _status_cards:
-                with _col:
-                    _clickable_card(
-                        f"status_{_label.replace(' ', '_').lower()}",
-                        status_card_html(_label, _count, _label, _cls, _icon, _sel == ('status', _label)),
-                        'status', _label)
-
-            st.markdown(f"""
-            <div class="progress-summary-container" style="margin-top: 10px;">
-                <h4 class="progress-summary-title" style="font-size: 16px;">⏱️ Timeliness Summary
-                    <span style="font-size: 14px; font-weight: 500; color: #555;">
-                        — Total Action Points: <b style="color: #1a5276;">{total}</b>
-                        &nbsp;|&nbsp; 🟢 On-Time Rate: <b style="color: #28a745;">{on_time_rate:.0f}%</b> ({_on_time}/{total})
-                    </span>
-                </h4>
-            </div>
-            """, unsafe_allow_html=True)
-
-            def timeliness_card_html(icon, count, label, color, is_active=False):
-                glow = " box-shadow: 0 4px 20px rgba(255,215,0,0.45);" if is_active else ""
-                return f"""
-                <div class="progress-status-card" style="background: #ffffff; border: 2px solid {color};{glow}">
-                    <div class="status-icon">{icon}</div>
-                    <div class="status-number" style="color: {color};">{count}</div>
-                    <div class="status-label" style="color: #555;">{label}</div>
-                </div>
-                """
-
-            tcol1, tcol2, tcol3, tcol4 = st.columns(4)
-            _time_cards = [
-                (tcol1, "On Time", _on_time, "🟢", "#28a745"),
-                (tcol2, "Late", _late, "🟠", "#fcc419"),
-                (tcol3, "Overdue", _overdue, "🔴", "#dc3545"),
-                (tcol4, "Not Yet Due", _not_yet_due, "🔵", "#2e86c1"),
-            ]
-            for _col, _label, _count, _icon, _color in _time_cards:
-                with _col:
-                    _clickable_card(
-                        f"time_{_label.replace(' ', '_').lower()}",
-                        timeliness_card_html(_icon, _count, _label, _color, _sel == ('timeliness', _label)),
-                        'timeliness', _label)
-
-            # Table for the clicked card (same columns as the Action Plan Follow Up table)
-            if _sel:
-                st.markdown("---")
-                render_summary_card_table(df_records, _sel[0], _sel[1])
-
-            st.markdown("---")
 
     # ============================================================
     # DATA COMPUTATION
@@ -9572,32 +11396,22 @@ def main():
             st.warning("You don't have access to any Supply Planning tabs. Please contact your administrator.")
         else:
             _tab_keys = [_key for _lbl, _key in available_main_tabs]
-            # .get(): Streamlit drops widget-bound keys (the tab radio below uses
-            # key="current_page") on any run where that widget isn't rendered.
             _tab_key = st.session_state.get("current_page")
             if _tab_key not in _tab_keys:
                 _tab_key = _tab_keys[0]
                 st.session_state.current_page = _tab_key
 
-            # Main-panel tab bar (shares state with the sidebar buttons)
-            _label_by_key = {k: l for l, k in available_main_tabs}
-            with st.container(key="main_tabbar"):
-                # Radio uses its OWN widget key so Streamlit's widget-key cleanup can
-                # never delete "current_page"; the two are synced explicitly.
-                def _sync_main_tab():
-                    _picked = st.session_state.get("main_tab_radio")
-                    if _picked is not None:
-                        st.session_state["current_page"] = _picked
-                st.session_state["main_tab_radio"] = _tab_key
-                st.radio(
-                    "Main tabs", _tab_keys, key="main_tab_radio", horizontal=True,
-                    format_func=lambda k: _label_by_key.get(k, k),
-                    label_visibility="collapsed",
-                    on_change=_sync_main_tab,
-                )
-            _tab_key = st.session_state.get("current_page", _tab_keys[0])
+            # Main-panel tab bar: one bold button per tab, spread over the full width.
+            # Shares st.session_state.current_page with the sidebar buttons.
+            _tab_cols = st.columns(len(available_main_tabs))
+            for _col, (_lbl, _key) in zip(_tab_cols, available_main_tabs):
+                with _col:
+                    if st.button(_lbl, key=f"main_tab_{_key}", width='stretch',
+                                 type="primary" if _key == _tab_key else "secondary"):
+                        st.session_state.current_page = _key
+                        st.rerun()
 
-            # Show the tab selected in the sidebar or in the tab bar
+            # Show the selected tab
             if _tab_key == "Historical Data":
                 st.markdown(f"## 📊 {sheet_name if sheet_name != 'All' else 'All Programs'} Historical Data")
                 render_unified_historical_table(
@@ -9610,9 +11424,12 @@ def main():
                     df_filtered, material_problems, action_df, sheet_name, nsoh_pivot,
                     selected_quarter, selected_year, deliveries_pivot=deliveries_pivot)
 
-            elif _tab_key == "Action Plan Follow Up":
+            elif _tab_key == "Action Plan Dashboard":
                 render_ap_progress_follow_up(sheet_name, selected_quarter, selected_year,
                                              st.session_state.selected_status)
+
+            elif _tab_key == "AP Progress Review":
+                render_ap_progress_review(sheet_name, selected_quarter, selected_year, df_filtered)
 
             elif _tab_key == "System Generated Action Plan":
                 render_supply_planning_exercise(
@@ -9620,13 +11437,7 @@ def main():
                 st.markdown("---")
                 render_system_generated_action_plan(action_df, material_problems, sheet_name)
     else:
-        method = st.radio(
-            "Forecasting method", ["Consumption based", "Morbidity based"],
-            horizontal=True, key="fc_method")
-        if method == "Morbidity based":
-            render_morbidity_section()
-        else:
-            render_forecasting_section(issue_pivot, sheet_name)
+        render_forecasting_section(issue_pivot, sheet_name)
 
 
 if __name__ == "__main__":
