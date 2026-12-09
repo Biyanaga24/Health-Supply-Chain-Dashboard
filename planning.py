@@ -36,6 +36,7 @@ from forecast_core import (
     build_yearly_forecast_input,
     run_forecast,
 )
+from morbidity import render_morbidity_section
 
 # ============================================================================
 # TAB CONSTANTS
@@ -11437,7 +11438,13 @@ def main():
                 st.markdown("---")
                 render_system_generated_action_plan(action_df, material_problems, sheet_name)
     else:
-        render_forecasting_section(issue_pivot, sheet_name)
+        method = st.radio(
+            "Forecasting method", ["Consumption based", "Morbidity based"],
+            horizontal=True, key="fc_method")
+        if method == "Morbidity based":
+            render_morbidity_section()
+        else:
+            render_forecasting_section(issue_pivot, sheet_name)
 
 
 if __name__ == "__main__":
