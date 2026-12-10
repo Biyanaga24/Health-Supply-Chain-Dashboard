@@ -1462,6 +1462,7 @@ def _compute_avg_proc_lead_raw(base_df):
     if proc.empty:
         return None
     proc = calculate_procurement_lead_times(proc)
+    proc = _proc_by_program(proc)
     year_f = st.session_state.get('proc_lead_year_v6', 'All')
     fund_f = st.session_state.get('proc_lead_funding_v6', 'All')
     mat_f = st.session_state.get('proc_lead_material_v6', 'All')
@@ -2863,15 +2864,14 @@ def process_issue_upload(raw, mapping_df):
     df = raw.dropna(how="all").copy()
     rows_read = len(df)
 
-    # Rows are NOT filtered by Net Value: every row is kept, whatever its Net Value.
-    # Only lines that are completely empty (no Material, Plant or Delivery Date at all) carry no issue
-    # data, so they are skipped with a warning instead of failing the whole upload.
-    _empty_line = _blank_mask(df['Material Descr']) & _blank_mask(df['Plant']) & _blank_mask(df['Delivery Date'])
-    if _empty_line.any():
-        warnings.append(f"{int(_empty_line.sum()):,} empty row(s) (no Material, Plant or Delivery Date) were skipped.")
-        df = df[~_empty_line].copy()
+    # Net Value > 0 only (same as the notebook)
+    net, _ = _to_number(df['Net Value'])
+    not_issued = int((net <= 0).sum())
+    df = df[net > 0].copy()
+    if not_issued:
+        warnings.append(f"{not_issued:,} row(s) with a Net Value of 0 or less (or empty) were skipped.")
     if df.empty:
-        raise UploadValidationError("The uploaded file has no data rows.")
+        raise UploadValidationError("No rows with a Net Value greater than 0 were found.")
 
     # Missing / invalid data elements
     for col in ('Material Descr', 'Plant'):
@@ -3165,7 +3165,7 @@ UPLOAD_KINDS = {
         "process": process_issue_upload, "save": save_issue_to_supabase,
         "save_note": "Saving **adds new issue lines and updates matching ones** "
                      "(same material + plant + region + delivery date); nothing is deleted.",
-        "help": "All rows are used (no Net Value filter). Quantities are multiplied by the conversion factor and "
+        "help": "Only rows with a Net Value above 0 are used. Quantities are multiplied by the conversion factor and "
                 "materials are renamed using the material mapping Google Sheet, then summed per material, plant, "
                 "delivery date and region.",
     },
@@ -8786,7 +8786,7 @@ def build_smart_procurement_table(filtered_df, material_options=None):
     if 'material_description' in work.columns and 'po_number' in work.columns:
         work['_mat_key'] = work['material_description'].apply(_normalize_material)
         work['_po_key'] = work['po_number'].apply(_normalize_po)
-        work = work.drop_duplicates(subset=['_mat_key', '_po_key'], keep='first')
+        work = work[work['po_number'].isna() | (work['po_number'].astype(str).str.strip() == '') | ~work.duplicated(subset=['_mat_key', '_po_key'])]
         work = work.drop(columns=['_mat_key', '_po_key'], errors='ignore')
 
     work['PO Qty Variance'] = (
@@ -8985,63 +8985,106 @@ def export_smart_table_to_xlsx(smart_df, program_label="All Programs"):
 # ===================================================
 # HELPER: Quick Add form
 # ===================================================
+def _proc_programs():
+    sheets = globals().get('google_sheets') or {}
+    allowed = [p for p in globals().get('program_list', []) if p != "All" and p in sheets]
+    return allowed or list(sheets.keys())
+
+
+def _proc_selected_program():
+    opts = ["All"] + _proc_programs()
+    default = next((p for p in opts if 'malaria' in p.lower()), "All")
+    val = st.session_state.get('proc_program_v7', default)
+    return val if val in opts else default
+
+
+def _proc_program_materials(program):
+    sheets = globals().get('google_sheets') or {}
+    names = _proc_programs() if program == "All" else [program]
+    out = []
+    for n in names:
+        if n in sheets and 'Material Description' in sheets[n].columns:
+            out += sheets[n]['Material Description'].dropna().astype(str).tolist()
+    return sorted(set(out))
+
+
+def _proc_by_program(proc):
+    program = _proc_selected_program()
+    if program == "All" or proc.empty:
+        return proc
+    keys = {_normalize_material(m) for m in _proc_program_materials(program)}
+    return proc[proc['material_description'].apply(_normalize_material).isin(keys)]
+
+
 def _render_quick_add_form(material_options):
     if st.session_state['user']['role'] != 'admin':
         return
+    st.markdown("### ✍️ Add or Update a Record")
+    msg = st.session_state.pop('_proc_flash', None)
+    if msg:
+        st.success(msg)
+    recs = load_procurement_lead_time(st.session_state.get('proc_cache_bust', 0))
+    recs = _proc_by_program(recs)
+    mode = st.radio("Action", ["➕ Add new", "✏️ Update existing"], horizontal=True, key="proc_mode_v7")
+    old, rid = {}, None
+    if mode.startswith("✏️"):
+        if recs.empty:
+            st.info("No records to update in this program.")
+            return
+        labels = {int(r['id']): f"{str(r['material_description'])[:60]} | PO {r.get('po_number') or '—'} | {r.get('year_of_request')} | ID {int(r['id'])}"
+                  for _, r in recs.iterrows()}
+        rid = st.selectbox("Record", list(labels), format_func=labels.get, key="proc_pick_v7")
+        old = recs[recs['id'] == rid].iloc[0].to_dict()
+    val = lambda k: None if pd.isna(old.get(k)) else old.get(k)
+    day = lambda k: val(k).date() if val(k) is not None else None
+    materials = _proc_program_materials(_proc_selected_program()) or material_options
+    if val('material_description') and val('material_description') not in materials:
+        materials = [val('material_description')] + materials
 
-    st.markdown("### ➕ Quick Add New Procurement Record")
-    with st.expander("➕ Add New Record", expanded=False):
-        with st.form("quick_add_procurement_v6", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
-
-            with c1:
-                f_mat = st.selectbox(
-                    "Material Description *",
-                    options=["-- Select Material --"] + material_options,
-                    key="add_material_select_v6"
-                )
-                f_year = st.number_input("Year of Request", min_value=2000, max_value=2100,
-                                         value=datetime.now().year, step=1, key="add_year_v6")
-                f_funding = st.text_input("Source of Fund", placeholder="e.g., SDG, GF, Treasury",
-                                          key="add_funding_text_v6")
-            with c2:
-                f_req_qty = st.number_input("Request Quantity", min_value=0.0, step=1.0,
-                                            value=0.0, key="add_req_qty_v6")
-                f_po = st.text_input("PO Number", placeholder="e.g., 4500012345", key="add_po_v6")
-                f_po_qty = st.number_input("PO Quantity", min_value=0.0, step=1.0,
-                                           value=0.0, key="add_po_qty_v6")
-            with c3:
-                st.markdown("**Dates** *(leave blank if not available)*")
-                f_epss = st.date_input("EPSS Date", value=None, key="add_epss_date_v6")
-                f_dmd_rec = st.date_input("DMD Received Date", value=None, key="add_dmd_rec_date_v6")
-                f_dmd_sub = st.date_input("DMD Submission Date", value=None, key="add_dmd_sub_date_v6")
-                f_posting = st.date_input("Posting Date", value=None, key="add_posting_date_v6")
-
-            submitted = st.form_submit_button("💾 Save Record", use_container_width=True, type="primary")
-
-            if submitted:
-                if not f_mat or f_mat == "-- Select Material --":
-                    st.error("⚠️ Please select a Material Description")
-                elif not f_funding or f_funding.strip() == "":
-                    st.error("⚠️ Please enter a Source of Fund")
-                else:
-                    record = {
-                        'material_description': f_mat,
-                        'year_of_request': int(f_year),
-                        'funding_source': f_funding.strip(),
-                        'request_quantity': float(f_req_qty) if f_req_qty else None,
-                        'po_number': f_po.strip() if f_po else None,
-                        'po_quantity': float(f_po_qty) if f_po_qty else None,
-                        'epss_date': f_epss,
-                        'dmd_received_date': f_dmd_rec,
-                        'dmd_submission_date': f_dmd_sub,
-                        'posting_date': f_posting,
-                    }
-                    if save_procurement_record(record):
-                        _bust_proc_cache()
-                        log_dashboard_update("Added procurement record", str(f_mat)[:200], 1)
-                        st.success(f"✅ Saved record for {f_mat[:50]}")
-                        st.rerun()
+    with st.form(f"proc_form_v7_{rid}_{st.session_state.get('proc_form_ver', 0)}"):
+        st.caption("Fields marked * are required. The others can be filled in later using Update existing.")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            mat = st.selectbox("Material Description *", materials,
+                               index=materials.index(val('material_description')) if val('material_description') else None)
+            year = st.number_input("Year of Request *", 2000, 2100, int(val('year_of_request') or datetime.now().year))
+            fund = st.text_input("Source of Fund *", val('funding_source') or "")
+            qty = st.number_input("Request Quantity *", min_value=0.0, value=float(val('request_quantity') or 0))
+        with c2:
+            received = st.date_input("DMD Received Date *", day('dmd_received_date'))
+            submitted_on = st.date_input("DMD Submission Date", day('dmd_submission_date'))
+            epss = st.date_input("EPSS Date", day('epss_date'))
+        with c3:
+            po = st.text_input("PO Number", val('po_number') or "")
+            po_qty = st.number_input("PO Quantity", min_value=0.0, value=float(val('po_quantity') or 0))
+            posting = st.date_input("Posting Date (auto from New Deliveries)", day('posting_date'))
+        if st.form_submit_button("💾 Save Record", type="primary", use_container_width=True):
+            missing = [n for n, v in [("Material", mat), ("Source of Fund", fund.strip()),
+                       ("Request Quantity", qty), ("DMD Received Date", received)] if not v]
+            if missing:
+                st.error("⚠️ Please fill: " + ", ".join(missing))
+            elif submitted_on and submitted_on < received:
+                st.error("⚠️ DMD Submission Date is before DMD Received Date.")
+            else:
+                iso = lambda d: d.isoformat() if d else None
+                record = {'material_description': mat, 'year_of_request': int(year),
+                          'funding_source': fund.strip(), 'request_quantity': qty,
+                          'po_number': po.strip() or None, 'po_quantity': po_qty or None,
+                          'epss_date': iso(epss), 'dmd_received_date': iso(received),
+                          'dmd_submission_date': iso(submitted_on), 'posting_date': iso(posting)}
+                ok = update_procurement_record(rid, record) if rid else save_procurement_record(record)
+                if ok:
+                    _bust_proc_cache()
+                    log_dashboard_update("Saved procurement record", mat[:200], 1)
+                    st.session_state['_proc_flash'] = "✅ Saved. The record is now in the table above."
+                    st.session_state['proc_form_ver'] = st.session_state.get('proc_form_ver', 0) + 1
+                    st.rerun()
+    if rid:
+        sure = st.checkbox("I want to delete this record", key=f"proc_sure_{rid}")
+        if st.button("🗑️ Delete", disabled=not sure, key="del_proc_v7") and delete_procurement_record(rid):
+            _bust_proc_cache()
+            log_dashboard_update("Deleted procurement record", f"ID {rid}", 1)
+            st.rerun()
 
 
 # ===================================================
@@ -9104,7 +9147,7 @@ def render_procurement_lead_time_tab():
 
     if proc_df.empty:
         _sync_kpi_avg_proc_lead(None)
-        st.info("📭 No procurement lead time records yet. Use '➕ Quick Add New Procurement Record' below.")
+        st.info("📭 No procurement lead time records yet. Add one with the form below.")
         fallback_materials = []
         if base_df is not None and not base_df.empty and 'Material Description' in base_df.columns:
             fallback_materials = sorted(
@@ -9150,6 +9193,10 @@ def render_procurement_lead_time_tab():
     # 3) FILTERS
     # ============================================
     st.markdown("### 🔍 Filters")
+    prog_opts = ["All"] + _proc_programs()
+    st.session_state['proc_program_v7'] = _proc_selected_program()
+    st.selectbox("Program", prog_opts, key="proc_program_v7")
+    proc_df = _proc_by_program(proc_df)
     fc1, fc2, fc3, fc4 = st.columns([1, 1, 1, 2])
 
     with fc1:
@@ -9192,28 +9239,12 @@ def render_procurement_lead_time_tab():
     avg_proc_process = filtered['Procurement Process Time'].dropna().mean() if not filtered.empty else 0
     _sync_kpi_avg_proc_lead(int(round(avg_proc_lead)) if pd.notna(avg_proc_lead) else 0)
 
-    k1, k2, k3 = st.columns(3)
-    with k1:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 12px; padding: 15px; text-align: center; color: white;'>
-            <p style='margin: 0; font-size: 13px; opacity: 0.9;'>⏱️ Avg DMD Processing</p>
-            <p style='margin: 5px 0 0 0; font-size: 28px; font-weight: bold;'>{round(avg_dmd_proc) if pd.notna(avg_dmd_proc) else 0} days</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with k2:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 12px; padding: 15px; text-align: center; color: white;'>
-            <p style='margin: 0; font-size: 13px; opacity: 0.9;'>📦 Avg Procurement Lead</p>
-            <p style='margin: 5px 0 0 0; font-size: 28px; font-weight: bold;'>{round(avg_proc_lead) if pd.notna(avg_proc_lead) else 0} days</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with k3:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #fa709a 0%, #fee140 100%); border-radius: 12px; padding: 15px; text-align: center; color: white;'>
-            <p style='margin: 0; font-size: 13px; opacity: 0.9;'>📅 Avg. Days Outstanding</p>
-            <p style='margin: 5px 0 0 0; font-size: 28px; font-weight: bold;'>{round(avg_proc_process) if pd.notna(avg_proc_process) else 0} days</p>
-        </div>
-        """, unsafe_allow_html=True)
+    cards = [("Records", len(filtered), ""), ("Avg DMD Processing", avg_dmd_proc, " d"),
+             ("Avg Procurement Lead", avg_proc_lead, " d"), ("Avg Days Outstanding", avg_proc_process, " d")]
+    for col, (name, v, unit) in zip(st.columns(4), cards):
+        col.markdown(f"<div style='background:#E9E6F7;border-radius:10px;padding:12px;text-align:center'>"
+                     f"<div style='font-size:34px;color:#00A896'>{round(v) if pd.notna(v) else 0}{unit}</div>"
+                     f"<div style='color:#222'>{name}</div></div>", unsafe_allow_html=True)
 
     st.markdown("---")
 
@@ -9413,215 +9444,56 @@ def render_procurement_lead_time_tab():
     st.markdown("---")
 
     # ============================================
-    # 6) LEAD TIME ANALYSIS
-    # ============================================
+    # 6) DASHBOARD CHARTS
     st.markdown("### 📈 Lead Time Analysis")
-    viz_df = filtered.dropna(subset=['DMD Processing Days']).copy()
-    if not viz_df.empty:
-        vc1, vc2 = st.columns(2)
-        with vc1:
-            trend_source = filtered.copy()
-            trend_source['Effective_Days'] = trend_source['Procurement Lead Time'].fillna(
-                trend_source['Procurement Process Time']
-            )
-            trend_source = trend_source.dropna(subset=['dmd_submission_date', 'Effective_Days'])
-            if not trend_source.empty:
-                trend_source['Month'] = trend_source['dmd_submission_date'].dt.strftime('%b-%Y')
-                monthly = trend_source.groupby('Month').agg({
-                    'Effective_Days': 'mean',
-                    'DMD Processing Days': 'mean'
-                }).reset_index()
-                try:
-                    monthly['sort_key'] = pd.to_datetime(monthly['Month'], format='%b-%Y')
-                    monthly = monthly.sort_values('sort_key').drop(columns=['sort_key'])
-                except Exception:
-                    pass
+    teal, lav = '#00A896', '#E9E6F7'
 
-                fig_trend = go.Figure()
-                fig_trend.add_trace(go.Scatter(
-                    x=monthly['Month'], y=monthly['Effective_Days'].round(0),
-                    mode='lines+markers', name='Procurement (Lead or Process)',
-                    line=dict(color='#f5576c', width=3), marker=dict(size=8)
-                ))
-                fig_trend.add_trace(go.Scatter(
-                    x=monthly['Month'], y=monthly['DMD Processing Days'].round(0),
-                    mode='lines+markers', name='DMD Processing Days',
-                    line=dict(color='#11998e', width=3), marker=dict(size=8)
-                ))
-                fig_trend.update_layout(
-                    title='Average Lead Time Trend by Month',
-                    xaxis_title='Month', yaxis_title='Days',
-                    height=400, xaxis_tickangle=-45
-                )
-                st.plotly_chart(fig_trend, use_container_width=True)
-        with vc2:
-            dist_df = filtered.dropna(subset=['Procurement Lead Time'])
-            if not dist_df.empty:
-                fig_hist = px.histogram(
-                    dist_df, x='Procurement Lead Time', nbins=20,
-                    title='Distribution of Procurement Lead Time (Posted only)',
-                    color_discrete_sequence=['#667eea']
-                )
-                fig_hist.update_layout(
-                    height=400, xaxis_title='Days', yaxis_title='Count',
-                    xaxis=dict(tickformat='d')
-                )
-                st.plotly_chart(fig_hist, use_container_width=True)
+    def _show(fig, title):
+        fig.update_layout(title=title, height=340, paper_bgcolor=lav, plot_bgcolor=lav,
+                          font=dict(color='#222'), margin=dict(l=20, r=20, t=60, b=20))
+        st.plotly_chart(fig, use_container_width=True, theme=None)
+
+    done = filtered.dropna(subset=['Procurement Lead Time']).copy()
+    if done.empty:
+        st.info("No posted records yet for this selection.")
     else:
-        st.info("Not enough data to generate visualizations.")
-
-    st.markdown("---")
-
-    # ============================================
-    # 7) TOP 10
-    # ============================================
-    st.markdown("#### 🏆 Top 10 Materials by Avg Procurement Lead Time")
-    top_src = filtered.dropna(subset=['Procurement Lead Time'])
-    top_src = top_src[
-        top_src['material_description'].notna() &
-        (top_src['material_description'].astype(str).str.strip() != "")
-    ]
-    if not top_src.empty:
-        top_mat = top_src.groupby('material_description').agg({
-            'Procurement Lead Time': 'mean',
-            'DMD Processing Days': 'mean',
-            'po_number': 'count'
-        }).round(0).sort_values('Procurement Lead Time', ascending=False).head(10).reset_index()
-        top_mat = top_mat.rename(columns={'po_number': 'PO Count'})
-
-        def _mat_label(row):
-            mat = str(row['material_description'])
-            return mat[:55] + '…' if len(mat) > 55 else mat
-
-        top_mat['label'] = top_mat.apply(_mat_label, axis=1)
-
-        fig_top = go.Figure()
-        fig_top.add_trace(go.Bar(
-            y=top_mat['label'],
-            x=top_mat['Procurement Lead Time'],
-            name='Procurement Lead Time',
-            orientation='h',
-            marker_color='#f5576c',
-            text=top_mat['Procurement Lead Time'].astype(int).astype(str) + 'd',
-            textposition='outside',
-            customdata=top_mat[['DMD Processing Days', 'PO Count']].values,
-            hovertemplate=(
-                "<b>%{y}</b><br>"
-                "Procurement Lead Time: %{x:.0f} days<br>"
-                "DMD Processing: %{customdata[0]:.0f} days<br>"
-                "PO Count: %{customdata[1]}"
-                "<extra></extra>"
-            )
-        ))
-        fig_top.update_layout(
-            title="Top 10 Materials by Average Procurement Lead Time (Posted only)",
-            height=max(400, 35 * len(top_mat) + 80),
-            xaxis_title='Average Days',
-            yaxis=dict(autorange='reversed'),
-            margin=dict(l=320, r=60)
-        )
-        st.plotly_chart(fig_top, use_container_width=True)
-    else:
-        st.info("No materials with procurement lead time data to display.")
-
-    st.markdown("---")
-
-    # ============================================
-    # 8) EDITABLE RECORDS
-    # ============================================
-    st.markdown("### 📋 Procurement Lead Time Records")
-    st.caption("Edit any cell, add a row (+) or delete rows — every change is saved automatically and the tables above update right away.")
-
-    display_cols = [
-        'material_description', 'year_of_request', 'funding_source',
-        'request_quantity', 'po_number', 'po_quantity',
-        'Delivered Qty', 'PO Qty Variance',
-        'epss_date', 'dmd_received_date', 'dmd_submission_date', 'posting_date',
-        'DMD Processing Days', 'Procurement Lead Time', 'Procurement Process Time'
-    ]
-    available_cols = [c for c in display_cols if c in filtered.columns]
-    table_df = filtered[available_cols].copy()
-    row_ids = filtered['id'].reset_index(drop=True).tolist() if 'id' in filtered.columns else []
-
-    for col in ['epss_date', 'dmd_received_date', 'dmd_submission_date', 'posting_date']:
-        if col in table_df.columns:
-            table_df[col] = table_df[col].dt.strftime('%Y-%m-%d')
-    for col in ['DMD Processing Days', 'Procurement Lead Time', 'Procurement Process Time']:
-        if col in table_df.columns:
-            table_df[col] = table_df[col].apply(lambda x: int(round(x)) if pd.notna(x) else "")
-    for col in ['request_quantity', 'po_quantity', 'Delivered Qty', 'PO Qty Variance']:
-        if col in table_df.columns:
-            table_df[col] = table_df[col].apply(
-                lambda x: f"{int(x):,}" if pd.notna(x) and x != "" else ""
-            )
-
-    table_df = table_df.where(pd.notna(table_df), "")
-    for col in table_df.columns:
-        table_df[col] = table_df[col].apply(
-            lambda x: "" if x is None or (isinstance(x, float) and pd.isna(x)) else x
-        )
-    table_df = table_df.reset_index(drop=True)
-
-    st.session_state['_proc_row_ids'] = row_ids
-    _ed_key = f"proc_lead_editor_v6_{st.session_state.get('proc_editor_ver', 0)}"
-    _flash = st.session_state.pop('_proc_flash', None)
-    _flash_err = st.session_state.pop('_proc_flash_err', None)
-    if _flash:
-        st.success(_flash)
-    if _flash_err:
-        st.error(_flash_err)
-
-    if st.session_state['user']['role'] == 'admin':
-        edited = st.data_editor(
-            table_df,
-            use_container_width=True,
-            hide_index=True,
-            num_rows="dynamic",
-            key=_ed_key,
-            on_change=_proc_autosave,
-            args=(_ed_key,),
-            column_config={
-                'material_description': st.column_config.SelectboxColumn(
-                    'Material Description', width='large', options=material_options, required=True
-                ),
-                'year_of_request': st.column_config.NumberColumn('Year', width='small'),
-                'funding_source': st.column_config.TextColumn('Source of Fund', width='small'),
-                'request_quantity': st.column_config.TextColumn('Req Qty', width='small'),
-                'po_number': st.column_config.TextColumn('PO Number', width='medium'),
-                'po_quantity': st.column_config.TextColumn('PO Qty', width='small'),
-                'Delivered Qty': st.column_config.TextColumn('Delivered Qty', width='small', disabled=True),
-                'PO Qty Variance': st.column_config.TextColumn('PO Qty Variance', width='small', disabled=True),
-                'epss_date': st.column_config.TextColumn('EPSS Date', width='small'),
-                'dmd_received_date': st.column_config.TextColumn('DMD Rcvd', width='small'),
-                'dmd_submission_date': st.column_config.TextColumn('DMD Sub', width='small'),
-                'posting_date': st.column_config.TextColumn('Posting Date (Auto)', width='small'),
-                'DMD Processing Days': st.column_config.NumberColumn('DMD Proc.', disabled=True, width='small', format='%d'),
-                'Procurement Lead Time': st.column_config.NumberColumn('Proc. Lead', disabled=True, width='small', format='%d'),
-                'Procurement Process Time': st.column_config.NumberColumn('Proc. Process', disabled=True, width='small', format='%d'),
-            }
-        )
-
-        st.markdown("##### 🗑️ Delete Records")
-        del_col1, del_col2 = st.columns([3, 1])
-        with del_col1:
-            delete_options = filtered.apply(
-                lambda r: f"ID {int(r['id'])} | {str(r['material_description'])[:40]} | PO {r.get('po_number', 'N/A')}",
-                axis=1
-            ).tolist()
-            delete_map = dict(zip(delete_options, filtered['id'].astype(int).tolist()))
-            to_delete = st.selectbox("Select a record to delete", ["-- Select --"] + delete_options, key="del_record_select_v6")
-        with del_col2:
-            st.markdown("<br>", unsafe_allow_html=True)
-            if st.button("🗑️ Delete", use_container_width=True, type="secondary",
-                         disabled=(to_delete == "-- Select --"), key="del_proc_v6"):
-                if to_delete in delete_map:
-                    if delete_procurement_record(delete_map[to_delete]):
-                        _bust_proc_cache()
-                        log_dashboard_update("Deleted procurement record", str(to_delete)[:200], 1)
-                        st.success("✅ Record deleted")
-                        st.rerun()
-    else:
-        st.dataframe(table_df, use_container_width=True, hide_index=True)
+        target = st.number_input("On-time target (days from DMD submission to posting)", 30, 1000, 180, 10, key="proc_target_v7")
+        done['late'] = done['Procurement Lead Time'] > target
+        a, b, c = st.columns(3)
+        with a:
+            pts = done.dropna(subset=['DMD Processing Days'])
+            fig = px.scatter(pts, x='DMD Processing Days', y='Procurement Lead Time',
+                             color='funding_source', hover_name='material_description')
+            fig.update_layout(showlegend=False)
+            _show(fig, "DMD Processing vs Lead Time")
+        with b:
+            fig = go.Figure(go.Indicator(
+                mode='gauge+number', value=100 * (1 - done['late'].mean()),
+                number=dict(suffix='%', valueformat='.1f'),
+                gauge=dict(axis=dict(range=[0, 100]), bar=dict(color=teal, thickness=1), bgcolor='white',
+                           threshold=dict(value=95, line=dict(color='red', width=3)))))
+            _show(fig, "On-Time Rate vs 95% Target")
+        mats = done.groupby('material_description').agg(days=('Procurement Lead Time', 'mean'),
+                                                       late=('late', 'mean')).reset_index()
+        mats['label'] = mats['material_description'].str[:28]
+        with c:
+            top = mats.nlargest(10, 'days').sort_values('days')
+            fig = go.Figure(go.Bar(x=top['days'], y=top['label'], orientation='h', marker_color=teal,
+                                   hovertext=top['material_description']))
+            _show(fig, "Avg Lead Time by Material (Top 10)")
+        d, e = st.columns(2)
+        with d:
+            fund = done.groupby('funding_source')['Procurement Lead Time'].mean().round(1).reset_index()
+            fig = px.pie(fund, names='funding_source', values='Procurement Lead Time', hole=0.65,
+                         color_discrete_sequence=[teal, '#F2A900', '#5B6EF5', '#E8506E', '#8E5BD0'])
+            fig.update_traces(texttemplate='%{label}<br>%{value} d')
+            _show(fig, "Avg Lead Time by Source of Fund")
+        with e:
+            st.markdown("**Delay Risk by Item**")
+            risk = mats.sort_values('late', ascending=False)[['material_description', 'late']]
+            risk['late'] = (risk['late'] * 100).round(1)
+            st.dataframe(risk.rename(columns={'material_description': 'Item', 'late': 'Delayed %'}),
+                         use_container_width=True, hide_index=True, height=300)
 
     st.markdown("---")
     _render_quick_add_form(material_options)
