@@ -9019,7 +9019,6 @@ def _proc_by_program(proc):
 def _render_quick_add_form(material_options):
     if st.session_state['user']['role'] != 'admin':
         return
-    st.markdown("### ✍️ Add or Update a Record")
     msg = st.session_state.pop('_proc_flash', None)
     if msg:
         st.success(msg)
@@ -9251,6 +9250,12 @@ def render_procurement_lead_time_tab():
     # ============================================
     # 5) SMART TABLE
     # ============================================
+    if st.session_state['user']['role'] == 'admin':
+        with st.expander("➕ ADD NEW RECORD  /  ✏️ UPDATE EXISTING", expanded=False):
+            _render_quick_add_form(material_options)
+    else:
+        st.caption("🔒 Only admin users can add or update records.")
+
     st.markdown("### 🧠 Health Program Procurement Lead Time — Smart Summary")
     smart_df = build_smart_procurement_table(filtered, material_options)
 
@@ -9446,57 +9451,61 @@ def render_procurement_lead_time_tab():
     # ============================================
     # 6) DASHBOARD CHARTS
     st.markdown("### 📈 Lead Time Analysis")
-    teal, lav = '#00A896', '#E9E6F7'
+    teal, amber, red = '#00A896', '#F2A900', '#E8506E'
+    target = st.number_input("On-time target (days after DMD submission)", 30, 1000, 180, 10, key="proc_target_v7")
 
-    def _show(fig, title):
-        fig.update_layout(title=title, height=340, paper_bgcolor=lav, plot_bgcolor=lav,
-                          font=dict(color='#222'), margin=dict(l=20, r=20, t=60, b=20))
-        st.plotly_chart(fig, use_container_width=True, theme=None)
+    def _show(fig, title, height=330):
+        fig.update_layout(title=title, height=height, paper_bgcolor='white', plot_bgcolor='white', font=dict(color='#222'),
+                          margin=dict(l=20, r=30, t=60, b=20), legend=dict(orientation='h', y=-0.15))
+        with st.container(border=True):
+            st.plotly_chart(fig, use_container_width=True, theme=None)
 
     done = filtered.dropna(subset=['Procurement Lead Time']).copy()
-    if done.empty:
-        st.info("No posted records yet for this selection.")
-    else:
-        target = st.number_input("On-time target (days from DMD submission to posting)", 30, 1000, 180, 10, key="proc_target_v7")
-        done['late'] = done['Procurement Lead Time'] > target
-        a, b, c = st.columns(3)
+    if not done.empty:
+        a, b = st.columns(2)
         with a:
-            pts = done.dropna(subset=['DMD Processing Days'])
-            fig = px.scatter(pts, x='DMD Processing Days', y='Procurement Lead Time',
-                             color='funding_source', hover_name='material_description')
-            fig.update_layout(showlegend=False)
-            _show(fig, "DMD Processing vs Lead Time")
-        with b:
-            fig = go.Figure(go.Indicator(
-                mode='gauge+number', value=100 * (1 - done['late'].mean()),
+            _show(go.Figure(go.Indicator(
+                mode='gauge+number', value=100 * (done['Procurement Lead Time'] <= target).mean(),
                 number=dict(suffix='%', valueformat='.1f'),
-                gauge=dict(axis=dict(range=[0, 100]), bar=dict(color=teal, thickness=1), bgcolor='white',
-                           threshold=dict(value=95, line=dict(color='red', width=3)))))
-            _show(fig, "On-Time Rate vs 95% Target")
-        mats = done.groupby('material_description').agg(days=('Procurement Lead Time', 'mean'),
-                                                       late=('late', 'mean')).reset_index()
-        mats['label'] = mats['material_description'].str[:28]
-        with c:
-            top = mats.nlargest(10, 'days').sort_values('days')
-            fig = go.Figure(go.Bar(x=top['days'], y=top['label'], orientation='h', marker_color=teal,
-                                   hovertext=top['material_description']))
-            _show(fig, "Avg Lead Time by Material (Top 10)")
-        d, e = st.columns(2)
-        with d:
-            fund = done.groupby('funding_source')['Procurement Lead Time'].mean().round(1).reset_index()
+                gauge=dict(axis=dict(range=[0, 100]), bar=dict(color=teal, thickness=1),
+                           threshold=dict(value=95, line=dict(color='red', width=3))))), "On-Time Rate vs 95% Target")
+        with b:
+            fund = done.groupby('funding_source')['Procurement Lead Time'].mean().round(0).reset_index()
             fig = px.pie(fund, names='funding_source', values='Procurement Lead Time', hole=0.65,
-                         color_discrete_sequence=[teal, '#F2A900', '#5B6EF5', '#E8506E', '#8E5BD0'])
+                         color_discrete_sequence=[teal, amber, '#5B6EF5', red, '#8E5BD0'])
             fig.update_traces(texttemplate='%{label}<br>%{value} d')
             _show(fig, "Avg Lead Time by Source of Fund")
-        with e:
-            st.markdown("**Delay Risk by Item**")
-            risk = mats.sort_values('late', ascending=False)[['material_description', 'late']]
-            risk['late'] = (risk['late'] * 100).round(1)
-            st.dataframe(risk.rename(columns={'material_description': 'Item', 'late': 'Delayed %'}),
-                         use_container_width=True, hide_index=True, height=300)
 
-    st.markdown("---")
-    _render_quick_add_form(material_options)
+        # Top 10 on its own row
+        top = done.groupby('material_description')[['Procurement Lead Time']].mean().round(0)
+        top = top.nlargest(10, 'Procurement Lead Time').iloc[::-1].reset_index()
+        days = top['Procurement Lead Time']
+        fig = go.Figure(go.Bar(
+            x=days, y=top['material_description'].str[:60], orientation='h',
+            marker_color=[red if v > target else teal for v in days],
+            text=days.astype(int).astype(str) + ' d', textposition='outside'))
+        fig.add_vline(x=target, line_dash='dash', line_color='#555', annotation_text=f"Target {target} d")
+        fig.update_yaxes(automargin=True)
+        _show(fig, "Top 10 Materials by Avg Lead Time (red = over target)", 460)
+    else:
+        st.info("No posted records yet for this selection.")
+
+    # Delay risk per PO, including orders still open
+    st.markdown("#### ⚠️ Delay Risk by Item and PO")
+    risk = filtered.copy()
+    risk['Days'] = risk['Procurement Lead Time'].fillna(risk['Procurement Process Time'])
+    risk = risk[risk['Days'] > target].copy()
+    if risk.empty:
+        st.success("No item is over the target for this selection.")
+    else:
+        risk['Days Over Target'] = risk['Days'] - target
+        risk['State'] = np.where(risk['posting_date'].isna(), "🔴 Still open", "🟡 Posted late")
+        risk['po_number'] = risk['po_number'].fillna("No PO yet")
+        risk = risk.sort_values(['State', 'Days Over Target'], ascending=False)
+        st.dataframe(
+            risk[['material_description', 'po_number', 'State', 'Days', 'Days Over Target']].rename(
+                columns={'material_description': 'Item', 'po_number': 'PO Number'}),
+            use_container_width=True, hide_index=True)
 
 
 # ---- Render the tab content ----
