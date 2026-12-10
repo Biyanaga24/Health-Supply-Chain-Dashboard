@@ -9030,8 +9030,12 @@ def _render_quick_add_form(material_options):
         if recs.empty:
             st.info("No records to update in this program.")
             return
-        labels = {int(r['id']): f"{str(r['material_description'])[:60]} | PO {r.get('po_number') or '—'} | {r.get('year_of_request')} | ID {int(r['id'])}"
-                  for _, r in recs.iterrows()}
+        labels, seen = {}, {}
+        for _, r in recs.iterrows():
+            year = int(r['year_of_request']) if pd.notna(r['year_of_request']) else '—'
+            text = f"{str(r['material_description'])[:60]} | PO {r.get('po_number') or '—'} | {year}"
+            seen[text] = seen.get(text, 0) + 1
+            labels[int(r['id'])] = text if seen[text] == 1 else f"{text} ({seen[text]})"
         rid = st.selectbox("Record", list(labels), format_func=labels.get, key="proc_pick_v7")
         old = recs[recs['id'] == rid].iloc[0].to_dict()
     val = lambda k: None if pd.isna(old.get(k)) else old.get(k)
