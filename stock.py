@@ -66,6 +66,13 @@ def _tab_open(tab):
         return True
 
 
+class _InertTab:
+    """Stand-in for a section that is not part of the current page: its `with` body is skipped."""
+    open = False
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
 _TAB_JS = """
 (function(){
   var TOKEN = __TOKEN__, IDX = __IDX__, NEED = __NEED__, CLOSE = __CLOSE__, LABEL = __LABEL__;
@@ -1462,6 +1469,7 @@ def _compute_avg_proc_lead_raw(base_df):
     if proc.empty:
         return None
     proc = calculate_procurement_lead_times(proc)
+    proc = _proc_by_program(proc)
     year_f = st.session_state.get('proc_lead_year_v6', 'All')
     fund_f = st.session_state.get('proc_lead_funding_v6', 'All')
     mat_f = st.session_state.get('proc_lead_material_v6', 'All')
@@ -3783,7 +3791,7 @@ with _SB:
             st.warning(notif)
 
 _title_slot = st.container()
-_FILTER_PAGES = ("Dashboard", "Advanced Analytics", "Executive Summary")
+_FILTER_PAGES = ("Dashboard", "Stock Status Report", "Inbound", "Outbound")
 _filters_visible = st.session_state.get('nav_page', 'Dashboard') in _FILTER_PAGES
 _sb_flt = _SB.container()   # filters live in the sidebar, right above Navigation
 _fc = [_sb_flt] * 5 if _filters_visible else None
@@ -4319,17 +4327,15 @@ _is_admin = st.session_state['user']['role'] == 'admin'
 
 # Full nav tree definition
 _FULL_NAV_TREE = {
-    "Dashboard": [
-        "📋 Stock Status Table", "📈 KPIs & Analytics", "💡 Decision Briefs",
-        "📍 Hubs Distribution", "📋 Procurement Lead Time", "🚚 New Deliveries"
+    "Dashboard": [],
+    "Stock Status Report": [],
+    "Inbound": [
+        "💡 Decision Briefs", "📋 Procurement Lead Time", "🚚 New Deliveries",
+        "📊 Program Comparison", "📅 Report Scheduling"
     ],
-    "Advanced Analytics": [
-        "🏆 Branch Ranking", "🔄 Redistribution", "📧 Critical Alerts", "⏰ Expiry Notifications",
-        "📊 Program Comparison", "🗺️ Regional Map", "📅 Report Scheduling"
-    ],
-    "Executive Summary": [
-        "🎯 Performance Metrics", "📊 Stock Status", "⚠️ Risk Summary",
-        "📍 Hubs Distribution", "🏆 Branch Ranking", "📊 Program Performance"
+    "Outbound": [
+        "📍 Hubs Distribution", "🔄 Redistribution", "⏰ Expiry Notifications",
+        "🏆 Branch Ranking", "🗺️ Regional Map", "📧 Critical Alerts"
     ],
     "Issue Data": [],
 }
@@ -4344,20 +4350,22 @@ def _get_allowed_nav_tree():
     allowed = [t.strip() for t in raw.split(',') if t.strip()]
     if not allowed or 'All' in allowed:
         return dict(_FULL_NAV_TREE)
-    # Map main_tab_access values to NAV_TREE keys
+    # Map main_tab_access values (old and new names) to NAV_TREE pages
     _TAB_MAP = {
-        "Dashboard":           "Dashboard",
-        "Advanced Analytics":  "Advanced Analytics",
-        "Upload":              "Upload Data",
-        "Executive Summary":   "Executive Summary",
-        "Issue Data":          "Issue Data",
+        "Dashboard":           ["Dashboard", "Stock Status Report"],
+        "Stock Status Report": ["Stock Status Report"],
+        "Executive Summary":   ["Dashboard"],
+        "Advanced Analytics":  ["Inbound", "Outbound"],
+        "Inbound":             ["Inbound"],
+        "Outbound":            ["Outbound"],
+        "Upload":              ["Upload Data"],
+        "Upload Data":         ["Upload Data"],
+        "Issue Data":          ["Issue Data"],
     }
-    return {
-        nav_key: subs
-        for tab_name, nav_key in _TAB_MAP.items()
-        if tab_name in allowed and nav_key in _FULL_NAV_TREE
-        for subs in [_FULL_NAV_TREE[nav_key]]
-    }
+    _pages = set()
+    for _t in allowed:
+        _pages.update(_TAB_MAP.get(_t, []))
+    return {k: v for k, v in _FULL_NAV_TREE.items() if k in _pages}
 
 NAV_TREE = _get_allowed_nav_tree()
 # Profile / Admin Panel live in the "Users Control" group next to Logout
@@ -5298,16 +5306,27 @@ elif page == "Issue Data":
     )
 
     st.stop()
-elif page == "Advanced Analytics":
-    # ===================================================
-    # ADVANCED ANALYTICS PAGE (Condensed for length)
-    # ===================================================
-    st.markdown("<h1 style='font-size: 32px; font-weight: bold; font-family: Times New Roman;' class='gradient-text'>Advanced Analytics Dashboard</h1>", unsafe_allow_html=True)
+# ===================================================
+# MAIN PAGES: Dashboard | Stock Status Report | Inbound | Outbound
+# Each existing section keeps its code; the page decides which sections are live.
+# ===================================================
+_inert = _InertTab()
+tab1 = tab2 = tab3 = tab4 = tab6 = tab7 = _inert
+aa_tab1 = aa_tab2 = aa_tab3 = aa_tab4 = aa_tab5 = aa_tab6 = aa_tab9 = _inert
+if page == "Dashboard":
+    tab2 = st.container()                                   # KPIs & Analytics
+elif page == "Stock Status Report":
+    tab1 = st.container()                                   # Stock Status Report
+elif page == "Inbound":
+    _apply_nav_target("Inbound", 5, "tabs")
+    tab3, tab6, tab7, aa_tab5, aa_tab9 = _tabs_for("Inbound")
+    # Decision Briefs, Procurement Lead Time, New Deliveries, Program Comparison, Report Scheduling
+elif page == "Outbound":
+    _apply_nav_target("Outbound", 6, "tabs")
+    tab4, aa_tab2, aa_tab4, aa_tab1, aa_tab6, aa_tab3 = _tabs_for("Outbound")
+    # Hubs Distribution, Redistribution, Expiry Notifications, Branch Ranking, Regional Map, Critical Alerts
 
-    # Section selector (linked to the sidebar) - only the selected section is rendered
-    _apply_nav_target("Advanced Analytics", 7, "tabs")
-    aa_tab1, aa_tab2, aa_tab3, aa_tab4, aa_tab5, aa_tab6, aa_tab9 = _tabs_for("Advanced Analytics")
-
+if page in ("Inbound", "Outbound"):
     # ========== TAB 1: Branch Ranking ==========
     with aa_tab1:
         if _tab_open(aa_tab1):
@@ -5996,407 +6015,11 @@ elif page == "Advanced Analytics":
             else:
                 st.info("Contact administrator to configure email settings")
 
-    st.stop()
 
-elif page == "Executive Summary":
-    # ===================================================
-    # EXECUTIVE SUMMARY PAGE
-    # ===================================================
-    st.markdown("<h1 style='font-size: 36px; font-weight: bold; font-family: Times New Roman;' class='gradient-text'>📊 Executive Summary Dashboard</h1>", unsafe_allow_html=True)
-    st.caption(f"Report Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Program: {', '.join(selected_programs_list) if selected_programs_list else 'All Programs'}")
-
-    # Sidebar -> section navigation
-    _apply_nav_target("Executive Summary", 6, "scroll")
-
-    # Check if we have data
-    if df_filtered.empty:
-        st.warning("No data available for the selected filters.")
-        st.stop()
-
-    # Calculate metrics only if data exists
-    Availability = 0
-    sap_achievement = 0
-    avg_avail_gap = 0
-
-    if 'NMOS' in df_filtered.columns and not df_filtered.empty:
-        nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
-        if len(nmos_values) > 0:
-            Availability = (nmos_values > 1).mean() * 100
-            sap_achievement = nmos_range_stats(df_filtered)[0]
-
-        if 'Distr. Gap' in df_filtered.columns:
-            avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
-            if len(avail_gap_values) > 0:
-                avg_avail_gap = avail_gap_values.mean()
-
-    # Initialize other variables
-    total_cv_materials = 0
-    low_variation = 0
-    moderate_variation = 0
-    high_variation = 0
-    low_pct = 0
-    mod_pct = 0
-    high_pct = 0
-    top_branch = "N/A"
-    bottom_branch = "N/A"
-    top_score = 0
-    bottom_score = 0
-    top_program = "N/A"
-    bottom_program = "N/A"
-    top_program_score = 0
-    bottom_program_score = 0
-
-    # SECTION 1: PERFORMANCE METRICS
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>🎯 1. Performance Metrics</h2>", unsafe_allow_html=True)
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 15px; padding: 20px; color: white;'>
-            <h3 style='margin:0; font-size: 14px; opacity:0.9'>Availability</h3>
-            <p style='margin:0; font-size: 36px; font-weight: bold;'>{Availability:.1f}%</p>
-            <p style='margin:0; font-size: 12px; opacity:0.8'>Target: 100%</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with col2:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white;'>
-            <h3 style='margin:0; font-size: 14px; opacity:0.9'>SAP ACHIEVEMENT</h3>
-            <p style='margin:0; font-size: 36px; font-weight: bold;'>{sap_achievement:.1f}%</p>
-            <p style='margin:0; font-size: 12px; opacity:0.8'>Target: 65%</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with col3:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white;'>
-            <h3 style='margin:0; font-size: 14px; opacity:0.9'>Distr. Gap</h3>
-            <p style='margin:0; font-size: 36px; font-weight: bold;'>{avg_avail_gap:.1f}%</p>
-            <p style='margin:0; font-size: 12px; opacity:0.8'>Hubs% - Head Office%</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # SECTION 2: STOCK STATUS
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📊 2. Stock Status</h2>", unsafe_allow_html=True)
-
-    total_materials = len(df_filtered)
-    stock_out_count = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
-    understock_count = len(df_filtered[df_filtered['Stock Status'] == 'Understock']) if 'Stock Status' in df_filtered.columns else 0
-    normal_count = len(df_filtered[df_filtered['Stock Status'] == 'Normal Stock']) if 'Stock Status' in df_filtered.columns else 0
-    overstock_count = len(df_filtered[df_filtered['Stock Status'] == 'Overstock']) if 'Stock Status' in df_filtered.columns else 0
-
-    col1, col2, col3, col4, col5 = st.columns(5)
-    with col1:
-        st.metric("📦 Total Materials", total_materials)
-    with col2:
-        st.metric("🔴 Stock Out", stock_out_count, delta=f"-{stock_out_count}" if stock_out_count > 0 else "0", delta_color="inverse")
-    with col3:
-        st.metric("🟡 Understock", understock_count)
-    with col4:
-        st.metric("🟢 Normal Stock", normal_count)
-    with col5:
-        st.metric("🔵 Overstock", overstock_count)
-
-    # SECTION 3: RISK SUMMARY
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>⚠️ 3. Risk Summary</h2>", unsafe_allow_html=True)
-
-    critical_risk = len(df_filtered[df_filtered['Risk Type'] == 'Critical Risk']) if 'Risk Type' in df_filtered.columns else 0
-    risk_stock_out = len(df_filtered[df_filtered['Risk Type'] == 'Risk of Stock out']) if 'Risk Type' in df_filtered.columns else 0
-    expiry_risk = len(df_filtered[df_filtered['Risk Type'] == 'Expiry Risk']) if 'Risk Type' in df_filtered.columns else 0
-
-    st.markdown(f"""
-    <table style='width: 100%; border-collapse: collapse; margin: 20px 0;'>
-        <tr style='background-color: #ff4444; color: white; text-align: center;'>
-            <th style='padding: 15px; font-size: 18px; border-radius: 10px 0 0 0;'>🔴 CRITICAL RISK</th>
-            <th style='padding: 15px; font-size: 18px; background-color: #ffa500;'>🟡 RISK OF STOCK OUT</th>
-            <th style='padding: 15px; font-size: 18px; background-color: #ff9800; border-radius: 0 10px 0 0;'>⚠️ EXPIRY RISK</th>
-        </tr>
-        <tr style='text-align: center; background-color: #f8f9fa;'>
-            <td style='padding: 20px; font-size: 42px; font-weight: bold; color: #ff4444;'>{critical_risk}</td>
-            <td style='padding: 20px; font-size: 42px; font-weight: bold; color: #ffa500;'>{risk_stock_out}</td>
-            <td style='padding: 20px; font-size: 42px; font-weight: bold; color: #ff9800;'>{expiry_risk}</td>
-        </tr>
-        <tr style='text-align: center; background-color: #ffffff;'>
-            <td style='padding: 10px; font-size: 14px;'>require URGENT attention</td>
-            <td style='padding: 10px; font-size: 14px;'>need expediting</td>
-            <td style='padding: 10px; font-size: 14px;'>approaching expiration</td>
-        </tr>
-    </table>
-    """, unsafe_allow_html=True)
-
-    # SECTION 4: HUBS DISTRIBUTION
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📍 4. Stock Distribution Across Hubs by MOS</h2>", unsafe_allow_html=True)
-
-    if 'CV Category' in df_filtered.columns and not df_filtered.empty:
-        cv_counts = df_filtered['CV Category'].value_counts()
-        total_cv_materials = len(df_filtered[df_filtered['CV Category'] != 'Unknown'])
-
-        low_variation = cv_counts.get('Low variation', 0)
-        moderate_variation = cv_counts.get('Moderate variation', 0)
-        high_variation = cv_counts.get('High variation', 0)
-
-        if total_cv_materials > 0:
-            low_pct = (low_variation / total_cv_materials * 100)
-            mod_pct = (moderate_variation / total_cv_materials * 100)
-            high_pct = (high_variation / total_cv_materials * 100)
-
-        col1, col2, col3, col4 = st.columns(4)
-        with col1:
-            st.metric("📊 Total Materials", total_cv_materials)
-        with col2:
-            st.metric("🟢 Low Variation (<50%)", f"{low_variation} ({low_pct:.1f}%)")
-        with col3:
-            st.metric("🟡 Moderate Variation (50-100%)", f"{moderate_variation} ({mod_pct:.1f}%)")
-        with col4:
-            st.metric("🔴 High Variation (>100%)", f"{high_variation} ({high_pct:.1f}%)")
-    else:
-        st.info("CV Category data not available")
-
-    # SECTION 5: BRANCH RANKING
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>🏆 5. Branch Ranking</h2>", unsafe_allow_html=True)
-    st.caption("Availability = materials with HMOS ≥ 0.5 (at least 2 weeks of stock)")
-    st.caption("Ranking based on: Availability Score (0-4) + Avg HMOS Score (0-2) + Stock-out Score (0-3) = Max 9 points")
-
-    if branch_amc_data is not None and not branch_amc_data.empty and not df.empty:
-        branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
-        amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
-        rankings = []
-
-        for amc_branch in amc_branch_cols:
-            stock_col = None
-            for bc in branch_stock_cols:
-                if amc_branch == bc:
-                    stock_col = bc
-                    break
-
-            if stock_col and stock_col in df.columns and amc_branch in branch_amc_data.columns:
-                try:
-                    merged = pd.merge(
-                        df[['Material Description', stock_col]].dropna(subset=['Material Description']), 
-                        branch_amc_data[['Material Description', amc_branch]].dropna(subset=['Material Description']), 
-                        on='Material Description', 
-                        how='inner'
-                    )
-
-                    if not merged.empty:
-                        stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
-                        amc_values = pd.to_numeric(merged[amc_branch + '_y'], errors='coerce').fillna(1)
-                        amc_values = amc_values.replace(0, 1)
-                        branch_hmos = (stock_values / amc_values).values
-
-                        Availability_count = np.sum(branch_hmos >= 0.5)
-                        total_materials_branch = len(branch_hmos)
-                        valid_hmos = branch_hmos[branch_hmos > 0]
-                        avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
-                        stock_out_materials = total_materials_branch - Availability_count
-
-                        if total_materials_branch > 0:
-                            Availability_pct = (Availability_count / total_materials_branch * 100)
-                            if Availability_pct == 100:
-                                Availability_points = 4
-                            elif Availability_pct >= 85:
-                                Availability_points = 3
-                            elif Availability_pct >= 75:
-                                Availability_points = 2
-                            elif Availability_pct >= 55:
-                                Availability_points = 1
-                            else:
-                                Availability_points = 0
-                        else:
-                            Availability_points = 0
-
-                        if 2 <= avg_hmos <= 4:
-                            hmos_points = 2
-                        elif (1 <= avg_hmos < 2) or (4 < avg_hmos <= 6):
-                            hmos_points = 1
-                        else:
-                            hmos_points = 0
-
-                        if stock_out_materials <= 10:
-                            stockout_points = 3
-                        elif stock_out_materials <= 20:
-                            stockout_points = 2
-                        else:
-                            stockout_points = 0
-
-                        total_score = Availability_points + hmos_points + stockout_points
-
-                        rankings.append({
-                            'Branch': amc_branch,
-                            'Total Score': total_score
-                        })
-                except Exception:
-                    continue
-
-        if rankings:
-            rankings_df = pd.DataFrame(rankings).sort_values('Total Score', ascending=False)
-            top_branch = rankings_df.iloc[0]['Branch']
-            bottom_branch = rankings_df.iloc[-1]['Branch']
-            top_score = rankings_df.iloc[0]['Total Score']
-            bottom_score = rankings_df.iloc[-1]['Total Score']
-
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🏆 TOP BRANCH</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_branch}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {top_score}/9 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM BRANCH</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_branch}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_score}/9 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-        else:
-            st.info("No branch ranking data available")
-    else:
-        st.info("Branch AMC data not available for ranking")
-
-    # SECTION 6: PROGRAM PERFORMANCE
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📊 6. Program Performance</h2>", unsafe_allow_html=True)
-    st.caption("Ranking based on: Availability (100%=1), SAP (≥65%=1), Stock-out Rate (0%=1), Overstock Rate (0%=1), Avg NMOS (6-18 months; vaccines 4-10 = 1) = Max 5 points")
-
-    if google_sheets and len(google_sheets) > 0 and not df.empty:
-        program_metrics = []
-        for program_name, program_df in google_sheets.items():
-            if program_df.empty or 'Material Description' not in program_df.columns:
-                continue
-
-            merged = program_df[['Material Description']].merge(
-                df[['Material Description', 'NMOS']], on='Material Description', how='left'
-            )
-            nmos_values = pd.to_numeric(merged['NMOS'], errors='coerce').dropna()
-
-            if len(nmos_values) > 0:
-                composite_score = 0
-                Availability_prog = (nmos_values > 1).mean() * 100
-                if Availability_prog == 100:
-                    composite_score += 1
-                sap_prog = nmos_range_stats(merged)[0]
-                if sap_prog >= 65:
-                    composite_score += 1
-                stock_out_rate = (nmos_values < 1).mean() * 100
-                if stock_out_rate == 0:
-                    composite_score += 1
-                overstock_rate = nmos_range_stats(merged)[1]
-                if overstock_rate == 0:
-                    composite_score += 1
-                avg_nmos_prog = nmos_values.mean()
-                _lo_p, _hi_p = program_levels(program_name)
-                if _lo_p <= avg_nmos_prog <= _hi_p:
-                    composite_score += 1
-
-                program_metrics.append({
-                    'Program': program_name,
-                    'Composite Score': composite_score
-                })
-
-        if program_metrics:
-            prog_df = pd.DataFrame(program_metrics).sort_values('Composite Score', ascending=False)
-            top_program = prog_df.iloc[0]['Program']
-            bottom_program = prog_df.iloc[-1]['Program']
-            top_program_score = prog_df.iloc[0]['Composite Score']
-            bottom_program_score = prog_df.iloc[-1]['Composite Score']
-
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🥇 TOP PROGRAM</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_program}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {top_program_score}/5 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM PROGRAM</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_program}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_program_score}/5 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-        else:
-            st.info("No program data available for comparison")
-    else:
-        st.info("Google Sheets data not available for program comparison")
-
-    st.markdown("---")
-
-    summary_text = f"""
-EXECUTIVE SUMMARY REPORT
-Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-Program: {', '.join(selected_programs_list) if selected_programs_list else 'All Programs'}
-
-================================================================================
-1. PERFORMANCE METRICS
-================================================================================
-• Availability: {Availability:.1f}% (Target: 100%)
-• SAP Achievement: {sap_achievement:.1f}% (Target: 65%)
-• Distr. Gap: {avg_avail_gap:.1f}%
-
-================================================================================
-2. STOCK STATUS
-================================================================================
-• Total Materials: {total_materials}
-• Stock Out: {stock_out_count}
-• Understock: {understock_count}
-• Normal Stock: {normal_count}
-• Overstock: {overstock_count}
-
-================================================================================
-3. RISK SUMMARY
-================================================================================
-• Critical Risk: {critical_risk}
-• Risk of Stock Out: {risk_stock_out}
-• Expiry Risk: {expiry_risk}
-
-================================================================================
-4. STOCK DISTRIBUTION ACROSS HUBS
-================================================================================
-• Total Materials: {total_cv_materials}
-• Low Variation (<50%): {low_variation} ({low_pct:.1f}%)
-• Moderate Variation (50-100%): {moderate_variation} ({mod_pct:.1f}%)
-• High Variation (>100%): {high_variation} ({high_pct:.1f}%)
-
-================================================================================
-5. BRANCH RANKING
-================================================================================
-• Top Branch: {top_branch} ({top_score}/9 points)
-• Bottom Branch: {bottom_branch} ({bottom_score}/9 points)
-
-================================================================================
-6. PROGRAM PERFORMANCE
-================================================================================
-• Top Program: {top_program} ({top_program_score}/5 points)
-• Bottom Program: {bottom_program} ({bottom_program_score}/5 points)
-================================================================================
-    """
-
-    st.download_button(
-        label="📥 Download Executive Summary Report",
-        data=summary_text,
-        file_name=f"executive_summary_{datetime.now().strftime('%Y%m%d')}.txt",
-        mime="text/plain",
-        use_container_width=True,
-        type="primary"
-    )
-
-    st.stop()
 # ===================================================
-# MAIN DASHBOARD (7 Tabs)
+# MAIN DASHBOARD HEADER
 # ===================================================
-else:
+if page in ("Dashboard", "Stock Status Report", "Inbound", "Outbound"):
     # Define program_display at the top of the Dashboard page
     if show_all_programs or len(selected_programs_list) == 0:
         program_display = "All Programs"
@@ -6452,228 +6075,227 @@ else:
 
     st.markdown("---")
 
-    # Quick Summary Section - Use program_display here
-    if show_all_programs or len(selected_programs_list) == 0:
-        program_name = "All Programs"
-    elif len(selected_programs_list) == 1:
-        program_name = selected_programs_list[0]
-    else:
-        program_name = f"{len(selected_programs_list)} Programs"
-
-    if subcategory_filter != "All" and len(selected_programs_list) == 1:
-        program_name = f"{selected_programs_list[0]} - {subcategory_filter}"
-
-    # Calculate metrics
-    if not df_filtered.empty and 'NMOS' in df_filtered.columns:
-        nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
-        Availability = (nmos_values > 1).mean() * 100 if len(nmos_values) > 0 else 0
-        sap = nmos_range_stats(df_filtered)[0] if len(nmos_values) > 0 else 0
-
-        if 'Distr. Gap' in df_filtered.columns:
-            avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
-            avg_avail_gap = avail_gap_values.mean() if len(avail_gap_values) > 0 else 0
+    if page == "Dashboard":
+        # Quick Summary Section - Use program_display here
+        if show_all_programs or len(selected_programs_list) == 0:
+            program_name = "All Programs"
+        elif len(selected_programs_list) == 1:
+            program_name = selected_programs_list[0]
         else:
-            avg_avail_gap = 0
+            program_name = f"{len(selected_programs_list)} Programs"
 
-        # Avg. Lead Time = Avg Procurement Lead (synced from the Procurement Lead Time tab)
-        try:
-            # same base as the Procurement Lead Time tab (global df), so the numbers match
-            _kpi_lead = _compute_avg_proc_lead(df)
-        except Exception:
-            _kpi_lead = st.session_state.get('kpi_avg_proc_lead')
-        st.session_state['kpi_avg_proc_lead'] = _kpi_lead
-        avg_lead_time_display = f"{_kpi_lead} days" if _kpi_lead is not None else "N/A"
+        if subcategory_filter != "All" and len(selected_programs_list) == 1:
+            program_name = f"{selected_programs_list[0]} - {subcategory_filter}"
 
-        # Calculate stock status counts
-        total_items = len(df_filtered)
-        stock_out = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
-        understock = len(df_filtered[df_filtered['Stock Status'] == 'Understock']) if 'Stock Status' in df_filtered.columns else 0
-        normal = len(df_filtered[df_filtered['Stock Status'] == 'Normal Stock']) if 'Stock Status' in df_filtered.columns else 0
-        overstock = len(df_filtered[df_filtered['Stock Status'] == 'Overstock']) if 'Stock Status' in df_filtered.columns else 0
+        # Calculate metrics
+        if not df_filtered.empty and 'NMOS' in df_filtered.columns:
+            nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
+            Availability = (nmos_values > 1).mean() * 100 if len(nmos_values) > 0 else 0
+            sap = nmos_range_stats(df_filtered)[0] if len(nmos_values) > 0 else 0
 
-        # Calculate Decision Brief metrics
-        stock_out_items = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
-        at_risk_stock_out = len(df_filtered[df_filtered['Risk Type'] == 'Risk of Stock out']) if 'Risk Type' in df_filtered.columns else 0
-        at_risk_expiry = len(df_filtered[df_filtered['Risk Type'] == 'Expiry Risk']) + len(df_filtered[df_filtered['Risk Type'] == 'Critical Risk']) if 'Risk Type' in df_filtered.columns else 0
+            if 'Distr. Gap' in df_filtered.columns:
+                avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
+                avg_avail_gap = avail_gap_values.mean() if len(avail_gap_values) > 0 else 0
+            else:
+                avg_avail_gap = 0
 
-        # Items with Problems = SUM of all problems
-        items_with_problems = stock_out_items + at_risk_stock_out + at_risk_expiry
+            # Avg. Lead Time = Avg Procurement Lead (synced from the Procurement Lead Time tab)
+            try:
+                # same base as the Procurement Lead Time tab (global df), so the numbers match
+                _kpi_lead = _compute_avg_proc_lead(df)
+            except Exception:
+                _kpi_lead = st.session_state.get('kpi_avg_proc_lead')
+            st.session_state['kpi_avg_proc_lead'] = _kpi_lead
+            avg_lead_time_display = f"{_kpi_lead} days" if _kpi_lead is not None else "N/A"
 
-        # Quick Summary Box with Total Items in title
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border-radius: 15px; padding: 15px; border: 1px solid #dee2e6; margin-bottom: 15px;'>
-            <h4 style='margin: 0 0 10px 0; font-size: 16px; font-weight: bold; color: #1a5276;'>📊 {program_name} Quick Summary  |  📦 Total Items: {total_items}</h4>
-        </div>
-        """, unsafe_allow_html=True)
+            # Calculate stock status counts
+            total_items = len(df_filtered)
+            stock_out = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
+            understock = len(df_filtered[df_filtered['Stock Status'] == 'Understock']) if 'Stock Status' in df_filtered.columns else 0
+            normal = len(df_filtered[df_filtered['Stock Status'] == 'Normal Stock']) if 'Stock Status' in df_filtered.columns else 0
+            overstock = len(df_filtered[df_filtered['Stock Status'] == 'Overstock']) if 'Stock Status' in df_filtered.columns else 0
 
-        # ========== ROW 1: KPIs (Gradient Background, White Text) ==========
-        st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin-bottom: 5px;'>📈 KPIs</p>", unsafe_allow_html=True)
-        col_a, col_s, col_g, col_lead = st.columns(4)
-        with col_a:
+            # Calculate Decision Brief metrics
+            stock_out_items = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
+            at_risk_stock_out = len(df_filtered[df_filtered['Risk Type'] == 'Risk of Stock out']) if 'Risk Type' in df_filtered.columns else 0
+            at_risk_expiry = len(df_filtered[df_filtered['Risk Type'] == 'Expiry Risk']) + len(df_filtered[df_filtered['Risk Type'] == 'Critical Risk']) if 'Risk Type' in df_filtered.columns else 0
+
+            # Items with Problems = SUM of all problems
+            items_with_problems = stock_out_items + at_risk_stock_out + at_risk_expiry
+
+            # Quick Summary Box with Total Items in title
             st.markdown(f"""
-            <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
-                <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Availability</p>
-                <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{Availability:.1f}%</p>
-            </div>
-            """, unsafe_allow_html=True)
-        with col_s:
-            st.markdown(f"""
-            <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
-                <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>SAP</p>
-                <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{sap:.1f}%</p>
-            </div>
-            """, unsafe_allow_html=True)
-        with col_g:
-            st.markdown(f"""
-            <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
-                <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Distr. Gap</p>
-                <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{avg_avail_gap:.1f}%</p>
-            </div>
-            """, unsafe_allow_html=True)
-        with col_lead:
-            st.markdown(f"""
-            <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #fa709a 0%, #fee140 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
-                <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Avg.Lead Time</p>
-                <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{avg_lead_time_display}</p>
+            <div style='background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border-radius: 15px; padding: 15px; border: 1px solid #dee2e6; margin-bottom: 15px;'>
+                <h4 style='margin: 0 0 10px 0; font-size: 16px; font-weight: bold; color: #1a5276;'>📊 {program_name} Quick Summary  |  📦 Total Items: {total_items}</h4>
             </div>
             """, unsafe_allow_html=True)
 
-        # ========== ROW 2: Stock Status (White Background, Black Text) - CLICKABLE ==========
-        st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>📊 Stock Status</p>", unsafe_allow_html=True)
-        _stock_cards = [
-            ("so", "Stock Out", "#e74c3c", stock_out),
-            ("us", "Understock", "#f39c12", understock),
-            ("ns", "Normal Stock", "#27ae60", normal),
-            ("os", "Overstock", "#2980b9", overstock),
-        ]
-        for _col, (_k, _lbl, _clr, _val) in zip(st.columns(4), _stock_cards):
-            with _col:
-                if True:
-                    st.markdown(f"""
-                    <div style='text-align: center; padding: 10px; background: white; border-radius: 10px; margin: 5px; transition: all 0.3s ease; box-shadow: 0 2px 4px rgba(0,0,0,0.1); cursor: pointer;'>
-                        <p style='margin: 0; font-size: 14px; color: {_clr}; font-weight: bold;'>{_lbl}</p>
-                        <p style='margin: 0; font-size: 24px; font-weight: bold; color: #333;'>{_val}</p>
-                    </div>
-                    """, unsafe_allow_html=True)
-                    if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
-                        st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
+            # ========== ROW 1: KPIs (Gradient Background, White Text) ==========
+            st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin-bottom: 5px;'>📈 KPIs</p>", unsafe_allow_html=True)
+            col_a, col_s, col_g, col_lead = st.columns(4)
+            with col_a:
+                st.markdown(f"""
+                <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
+                    <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Availability</p>
+                    <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{Availability:.1f}%</p>
+                </div>
+                """, unsafe_allow_html=True)
+            with col_s:
+                st.markdown(f"""
+                <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
+                    <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>SAP</p>
+                    <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{sap:.1f}%</p>
+                </div>
+                """, unsafe_allow_html=True)
+            with col_g:
+                st.markdown(f"""
+                <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
+                    <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Distr. Gap</p>
+                    <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{avg_avail_gap:.1f}%</p>
+                </div>
+                """, unsafe_allow_html=True)
+            with col_lead:
+                st.markdown(f"""
+                <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #fa709a 0%, #fee140 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
+                    <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Avg.Lead Time</p>
+                    <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{avg_lead_time_display}</p>
+                </div>
+                """, unsafe_allow_html=True)
+
+            # ========== ROW 2: Stock Status (White Background, Black Text) - CLICKABLE ==========
+            st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>📊 Stock Status</p>", unsafe_allow_html=True)
+            _stock_cards = [
+                ("so", "Stock Out", "#e74c3c", stock_out),
+                ("us", "Understock", "#f39c12", understock),
+                ("ns", "Normal Stock", "#27ae60", normal),
+                ("os", "Overstock", "#2980b9", overstock),
+            ]
+            for _col, (_k, _lbl, _clr, _val) in zip(st.columns(4), _stock_cards):
+                with _col:
+                    if True:
+                        st.markdown(f"""
+                        <div style='text-align: center; padding: 10px; background: white; border-radius: 10px; margin: 5px; transition: all 0.3s ease; box-shadow: 0 2px 4px rgba(0,0,0,0.1); cursor: pointer;'>
+                            <p style='margin: 0; font-size: 14px; color: {_clr}; font-weight: bold;'>{_lbl}</p>
+                            <p style='margin: 0; font-size: 24px; font-weight: bold; color: #333;'>{_val}</p>
+                        </div>
+                        """, unsafe_allow_html=True)
+                        if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
+                            st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
+                            st.rerun()
+
+            # ========== ROW 3: Items with Problems (Black Background, White Text, Rounded Box) - CLICKABLE ==========
+            st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>⚠️ Items with Problems</p>", unsafe_allow_html=True)
+            _problem_cards = [
+                ("pr", "Items with Problems", "#9b59b6", items_with_problems, "13px", "12px"),
+                ("po", "Stock Out Items", "#e74c3c", stock_out_items, "13px", "12px"),
+                ("pk", "At Risk of Stock Out", "#f39c12", at_risk_stock_out, "13px", "12px"),
+                ("pe", "At Risk of Expiry", "#e67e22", at_risk_expiry, "13px", "12px"),
+            ]
+            for _col, (_k, _lbl, _clr, _val, _fs, _pad) in zip(st.columns(4), _problem_cards):
+                with _col:
+                    if True:
+                        st.markdown(f"""
+                        <div style='text-align: center; padding: 12px; background: #1a1a2e; border-radius: 25px; margin: 5px; border: 1px solid #333; transition: all 0.3s ease; cursor: pointer;'>
+                            <p style='margin: 0; font-size: 13px; color: {_clr}; font-weight: bold;'>{_lbl}</p>
+                            <p style='margin: 5px 0 0 0; font-size: 26px; font-weight: bold; color: white;'>{_val}</p>
+                        </div>
+                        """, unsafe_allow_html=True)
+                        if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
+                            st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
+                            st.rerun()
+
+            # Cards stay exactly as designed; the click is forwarded to a hidden Streamlit button.
+            st.markdown("""
+            <style>
+            div[class*="st-key-cardbtn_"] { display: none !important; }
+            </style>
+            """, unsafe_allow_html=True)
+            _card_labels = [c[1] for c in _stock_cards] + [c[1] for c in _problem_cards]
+            _inject_parent_js(_CARD_JS.replace("__LABELS__", __import__("json").dumps(_card_labels)))
+
+            # ----- Detail table for the clicked card -----
+            _CARD_DEFS = {
+                "so": ("🔴 Stock Out", lambda d: d['Stock Status'] == 'Stock Out'),
+                "us": ("🟡 Understock", lambda d: d['Stock Status'] == 'Understock'),
+                "ns": ("🟢 Normal Stock", lambda d: d['Stock Status'] == 'Normal Stock'),
+                "os": ("🔵 Overstock", lambda d: d['Stock Status'] == 'Overstock'),
+                "pr": ("⚠️ Items with Problems", lambda d: (d['Stock Status'] == 'Stock Out') | (d['Risk Type'].fillna('') != '')),
+                "po": ("🔴 Stock Out Items", lambda d: d['Stock Status'] == 'Stock Out'),
+                "pk": ("🟡 At Risk of Stock Out", lambda d: d['Risk Type'] == 'Risk of Stock out'),
+                "pe": ("🟠 At Risk of Expiry", lambda d: d['Risk Type'].isin(['Expiry Risk', 'Critical Risk'])),
+            }
+            _sel = st.session_state.get('card_filter')
+            if _sel in _CARD_DEFS:
+                _title, _fn = _CARD_DEFS[_sel]
+                _want = ['Material Description', 'Head Office', 'Hubs', 'NSOH', 'Expiry', 'AMC', 'NMOS', 'Status']
+                _cols = [c for c in _want if c in df_filtered.columns]
+                _detail = df_filtered[_fn(df_filtered)][_cols].copy()
+                # Keep the same arrangement as the Program(s) selection in the sidebar
+                _order = ([p_ for p_ in program_list if p_ != "All"] if show_all_programs else list(selected_programs_list))
+                _rank = {p_: i_ for i_, p_ in enumerate(_order)}
+                _prog_of, _pos_of = {}, {}
+                for _pn in _order:
+                    _pdf = (google_sheets or {}).get(_pn)
+                    if _pdf is None or 'Material Description' not in _pdf.columns:
+                        continue
+                    for _i, _m in enumerate(_pdf['Material Description'].astype(str).str.strip()):
+                        if _m not in _prog_of:
+                            _prog_of[_m] = _pn
+                            _pos_of[_m] = _i
+                _mkey = _detail['Material Description'].astype(str).str.strip()
+                _detail['_r'] = _mkey.map(lambda m_: _rank.get(_prog_of.get(m_), 10_000))
+                _detail['_p'] = _mkey.map(lambda m_: _pos_of.get(m_, 10_000_000))
+                _detail = _detail.sort_values(['_r', '_p'], kind='stable').drop(columns=['_r', '_p']).reset_index(drop=True)
+
+                st.markdown(f"<h4 style='color:#1a5276; margin: 10px 0 0 0;'>{_title} — {len(_detail)} material(s)</h4>", unsafe_allow_html=True)
+                _shown = _detail.copy()
+                for _c in ['Head Office', 'Hubs', 'NSOH', 'AMC']:
+                    if _c in _shown.columns:
+                        _shown[_c] = _shown[_c].apply(format_number_with_commas)
+                if 'NMOS' in _shown.columns:
+                    _shown['NMOS'] = _shown['NMOS'].apply(format_mos_with_decimals)
+                render_adv_table(_shown, max_height=560)
+                _c1, _c2 = st.columns(2)
+                with _c1:
+                    st.download_button(
+                        "📥 Download this table (Excel)",
+                        data=_xl(_detail, _title[2:].strip()),
+                        file_name=f"{re.sub(r'[^A-Za-z0-9]+', '_', _title[2:].strip())}_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True, type="primary", key=f"dl_card_{_sel}"
+                    )
+                with _c2:
+                    if st.button("✖ Close table", use_container_width=True, key="close_card_table"):
+                        st.session_state.card_filter = None
                         st.rerun()
 
-        # ========== ROW 3: Items with Problems (Black Background, White Text, Rounded Box) - CLICKABLE ==========
-        st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>⚠️ Items with Problems</p>", unsafe_allow_html=True)
-        _problem_cards = [
-            ("pr", "Items with Problems", "#9b59b6", items_with_problems, "13px", "12px"),
-            ("po", "Stock Out Items", "#e74c3c", stock_out_items, "13px", "12px"),
-            ("pk", "At Risk of Stock Out", "#f39c12", at_risk_stock_out, "13px", "12px"),
-            ("pe", "At Risk of Expiry", "#e67e22", at_risk_expiry, "13px", "12px"),
-        ]
-        for _col, (_k, _lbl, _clr, _val, _fs, _pad) in zip(st.columns(4), _problem_cards):
-            with _col:
-                if True:
-                    st.markdown(f"""
-                    <div style='text-align: center; padding: 12px; background: #1a1a2e; border-radius: 25px; margin: 5px; border: 1px solid #333; transition: all 0.3s ease; cursor: pointer;'>
-                        <p style='margin: 0; font-size: 13px; color: {_clr}; font-weight: bold;'>{_lbl}</p>
-                        <p style='margin: 5px 0 0 0; font-size: 26px; font-weight: bold; color: white;'>{_val}</p>
-                    </div>
-                    """, unsafe_allow_html=True)
-                    if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
-                        st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
-                        st.rerun()
+            # Add CSS for shake animation on all rows
+            st.markdown("""
+            <style>
+            div[style*="cursor: pointer;"]:hover {
+                animation: gentle-shake 0.3s ease-in-out;
+                transform: translateY(-3px);
+                transition: all 0.3s ease;
+            }
+            @keyframes gentle-shake {
+                0%, 100% { transform: translateX(0); }
+                25%, 75% { transform: translateX(-3px); }
+                50% { transform: translateX(3px); }
+            }
+            </style>
+            """, unsafe_allow_html=True)
 
-        # Cards stay exactly as designed; the click is forwarded to a hidden Streamlit button.
-        st.markdown("""
-        <style>
-        div[class*="st-key-cardbtn_"] { display: none !important; }
-        </style>
-        """, unsafe_allow_html=True)
-        _card_labels = [c[1] for c in _stock_cards] + [c[1] for c in _problem_cards]
-        _inject_parent_js(_CARD_JS.replace("__LABELS__", __import__("json").dumps(_card_labels)))
+            st.markdown("---")
 
-        # ----- Detail table for the clicked card -----
-        _CARD_DEFS = {
-            "so": ("🔴 Stock Out", lambda d: d['Stock Status'] == 'Stock Out'),
-            "us": ("🟡 Understock", lambda d: d['Stock Status'] == 'Understock'),
-            "ns": ("🟢 Normal Stock", lambda d: d['Stock Status'] == 'Normal Stock'),
-            "os": ("🔵 Overstock", lambda d: d['Stock Status'] == 'Overstock'),
-            "pr": ("⚠️ Items with Problems", lambda d: (d['Stock Status'] == 'Stock Out') | (d['Risk Type'].fillna('') != '')),
-            "po": ("🔴 Stock Out Items", lambda d: d['Stock Status'] == 'Stock Out'),
-            "pk": ("🟡 At Risk of Stock Out", lambda d: d['Risk Type'] == 'Risk of Stock out'),
-            "pe": ("🟠 At Risk of Expiry", lambda d: d['Risk Type'].isin(['Expiry Risk', 'Critical Risk'])),
-        }
-        _sel = st.session_state.get('card_filter')
-        if _sel in _CARD_DEFS:
-            _title, _fn = _CARD_DEFS[_sel]
-            _want = ['Material Description', 'Head Office', 'Hubs', 'NSOH', 'Expiry', 'AMC', 'NMOS', 'Status']
-            _cols = [c for c in _want if c in df_filtered.columns]
-            _detail = df_filtered[_fn(df_filtered)][_cols].copy()
-            # Keep the same arrangement as the Program(s) selection in the sidebar
-            _order = ([p_ for p_ in program_list if p_ != "All"] if show_all_programs else list(selected_programs_list))
-            _rank = {p_: i_ for i_, p_ in enumerate(_order)}
-            _prog_of, _pos_of = {}, {}
-            for _pn in _order:
-                _pdf = (google_sheets or {}).get(_pn)
-                if _pdf is None or 'Material Description' not in _pdf.columns:
-                    continue
-                for _i, _m in enumerate(_pdf['Material Description'].astype(str).str.strip()):
-                    if _m not in _prog_of:
-                        _prog_of[_m] = _pn
-                        _pos_of[_m] = _i
-            _mkey = _detail['Material Description'].astype(str).str.strip()
-            _detail['_r'] = _mkey.map(lambda m_: _rank.get(_prog_of.get(m_), 10_000))
-            _detail['_p'] = _mkey.map(lambda m_: _pos_of.get(m_, 10_000_000))
-            _detail = _detail.sort_values(['_r', '_p'], kind='stable').drop(columns=['_r', '_p']).reset_index(drop=True)
 
-            st.markdown(f"<h4 style='color:#1a5276; margin: 10px 0 0 0;'>{_title} — {len(_detail)} material(s)</h4>", unsafe_allow_html=True)
-            _shown = _detail.copy()
-            for _c in ['Head Office', 'Hubs', 'NSOH', 'AMC']:
-                if _c in _shown.columns:
-                    _shown[_c] = _shown[_c].apply(format_number_with_commas)
-            if 'NMOS' in _shown.columns:
-                _shown['NMOS'] = _shown['NMOS'].apply(format_mos_with_decimals)
-            render_adv_table(_shown, max_height=560)
-            _c1, _c2 = st.columns(2)
-            with _c1:
-                st.download_button(
-                    "📥 Download this table (Excel)",
-                    data=_xl(_detail, _title[2:].strip()),
-                    file_name=f"{re.sub(r'[^A-Za-z0-9]+', '_', _title[2:].strip())}_{datetime.now().strftime('%Y%m%d')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True, type="primary", key=f"dl_card_{_sel}"
-                )
-            with _c2:
-                if st.button("✖ Close table", use_container_width=True, key="close_card_table"):
-                    st.session_state.card_filter = None
-                    st.rerun()
-
-        # Add CSS for shake animation on all rows
-        st.markdown("""
-        <style>
-        div[style*="cursor: pointer;"]:hover {
-            animation: gentle-shake 0.3s ease-in-out;
-            transform: translateY(-3px);
-            transition: all 0.3s ease;
-        }
-        @keyframes gentle-shake {
-            0%, 100% { transform: translateX(0); }
-            25%, 75% { transform: translateX(-3px); }
-            50% { transform: translateX(3px); }
-        }
-        </style>
-        """, unsafe_allow_html=True)
-
-        st.markdown("---")
-
-    # Section selector (linked to the sidebar) - only the selected section is rendered
-    _apply_nav_target("Dashboard", 6, "tabs")
-    tab1, tab2, tab3, tab4, tab6, tab7 = _tabs_for("Dashboard")
 
 
    # ---------------------------------------------------
-# TAB 1 - Stock Status Table
+# TAB 1 - Stock Status Report
 # ---------------------------------------------------
 with tab1:
     if _tab_open(tab1):
-        st.markdown("<h3 style='font-size: 28px; font-weight: bold; font-family: Times New Roman;'>Complete Stock Status Table</h3>", unsafe_allow_html=True)
+        st.markdown("<h3 style='font-size: 28px; font-weight: bold; font-family: Times New Roman;'>Stock Status Report</h3>", unsafe_allow_html=True)
 
         if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns:
             search_query = st.text_input(
@@ -7718,17 +7340,6 @@ with tab2:
                 avail_gap_status = f"⚠️ Below Target ({avg_avail_gap + 5:.1f}% under)"
                 avail_gap_delta = f"{avg_avail_gap + 5:.1f}%"
 
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                st.metric("📈 Availability", f"{Availability:.1f}%", delta=f"{avail_delta:+.1f}%", delta_color="inverse")
-                st.caption("Target: 100%")
-            with col2:
-                st.metric("🎯 SAP Achievement", f"{sap:.1f}%", delta=f"{sap - 65:.1f}%")
-                st.caption("Target: 65%")
-            with col3:
-                st.metric("📊 Distr. Gap (Hubs% - Head Office%)", f"{avg_avail_gap:.1f}%", delta=avail_gap_delta, delta_color="inverse" if avg_avail_gap > 5 or avg_avail_gap < -5 else "off")
-                st.caption(avail_gap_status)
-
             st.markdown("---")
 
             def create_kpi_fig(value, target, title):
@@ -7765,16 +7376,6 @@ with tab2:
                     st.info("No pipeline data available")
             else:
                 st.info("Pipeline MOS columns not available")
-
-            st.markdown("### ⚠️ Critical Items - Stock Out")
-            stock_out_items = df_filtered[df_filtered['Stock Status'] == 'Stock Out'][['Material Description', 'NSOH', 'AMC', 'NMOS']].copy()
-            if not stock_out_items.empty:
-                stock_out_items = stock_out_items.sort_values('NMOS').head(10)
-                fig_stock_out = go.Figure(data=[go.Bar(x=stock_out_items['Material Description'], y=stock_out_items['NMOS'], marker_color='red', text=stock_out_items['NMOS'].round(2), textposition='outside', name='NMOS')])
-                fig_stock_out.update_layout(title="Top 10 Stock Out Items (Lowest NMOS)", xaxis_title="Material Description", yaxis_title="Months of Stock (NMOS)", height=400, xaxis_tickangle=-45)
-                st.plotly_chart(fig_stock_out, use_container_width=True)
-            else:
-                st.success("✅ No stock out items found!")
 
             try:
                 if 'Material Description' in df_filtered.columns and 'NMOS' in df_filtered.columns:
@@ -8785,7 +8386,7 @@ def build_smart_procurement_table(filtered_df, material_options=None):
     if 'material_description' in work.columns and 'po_number' in work.columns:
         work['_mat_key'] = work['material_description'].apply(_normalize_material)
         work['_po_key'] = work['po_number'].apply(_normalize_po)
-        work = work.drop_duplicates(subset=['_mat_key', '_po_key'], keep='first')
+        work = work[work['po_number'].isna() | (work['po_number'].astype(str).str.strip() == '') | ~work.duplicated(subset=['_mat_key', '_po_key'])]
         work = work.drop(columns=['_mat_key', '_po_key'], errors='ignore')
 
     work['PO Qty Variance'] = (
@@ -8984,63 +8585,109 @@ def export_smart_table_to_xlsx(smart_df, program_label="All Programs"):
 # ===================================================
 # HELPER: Quick Add form
 # ===================================================
+def _proc_programs():
+    sheets = globals().get('google_sheets') or {}
+    allowed = [p for p in globals().get('program_list', []) if p != "All" and p in sheets]
+    return allowed or list(sheets.keys())
+
+
+def _proc_selected_program():
+    opts = ["All"] + _proc_programs()
+    default = next((p for p in opts if 'malaria' in p.lower()), "All")
+    val = st.session_state.get('proc_program_v7', default)
+    return val if val in opts else default
+
+
+def _proc_program_materials(program):
+    sheets = globals().get('google_sheets') or {}
+    names = _proc_programs() if program == "All" else [program]
+    out = []
+    for n in names:
+        if n in sheets and 'Material Description' in sheets[n].columns:
+            out += sheets[n]['Material Description'].dropna().astype(str).tolist()
+    return sorted(set(out))
+
+
+def _proc_by_program(proc):
+    program = _proc_selected_program()
+    if program == "All" or proc.empty:
+        return proc
+    keys = {_normalize_material(m) for m in _proc_program_materials(program)}
+    return proc[proc['material_description'].apply(_normalize_material).isin(keys)]
+
+
 def _render_quick_add_form(material_options):
     if st.session_state['user']['role'] != 'admin':
         return
+    msg = st.session_state.pop('_proc_flash', None)
+    if msg:
+        st.success(msg)
+    recs = load_procurement_lead_time(st.session_state.get('proc_cache_bust', 0))
+    recs = _proc_by_program(recs)
+    mode = st.radio("Action", ["➕ Add new", "✏️ Update existing"], horizontal=True, key="proc_mode_v7")
+    old, rid = {}, None
+    if mode.startswith("✏️"):
+        if recs.empty:
+            st.info("No records to update in this program.")
+            return
+        labels, seen = {}, {}
+        for _, r in recs.iterrows():
+            year = int(r['year_of_request']) if pd.notna(r['year_of_request']) else '—'
+            text = f"{str(r['material_description'])[:60]} | PO {r.get('po_number') or '—'} | {year}"
+            seen[text] = seen.get(text, 0) + 1
+            labels[int(r['id'])] = text if seen[text] == 1 else f"{text} ({seen[text]})"
+        rid = st.selectbox("Record", list(labels), format_func=labels.get, key="proc_pick_v7")
+        old = recs[recs['id'] == rid].iloc[0].to_dict()
+    val = lambda k: None if pd.isna(old.get(k)) else old.get(k)
+    day = lambda k: val(k).date() if val(k) is not None else None
+    materials = _proc_program_materials(_proc_selected_program()) or material_options
+    if val('material_description') and val('material_description') not in materials:
+        materials = [val('material_description')] + materials
 
-    st.markdown("### ➕ Quick Add New Procurement Record")
-    with st.expander("➕ Add New Record", expanded=False):
-        with st.form("quick_add_procurement_v6", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
-
-            with c1:
-                f_mat = st.selectbox(
-                    "Material Description *",
-                    options=["-- Select Material --"] + material_options,
-                    key="add_material_select_v6"
-                )
-                f_year = st.number_input("Year of Request", min_value=2000, max_value=2100,
-                                         value=datetime.now().year, step=1, key="add_year_v6")
-                f_funding = st.text_input("Source of Fund", placeholder="e.g., SDG, GF, Treasury",
-                                          key="add_funding_text_v6")
-            with c2:
-                f_req_qty = st.number_input("Request Quantity", min_value=0.0, step=1.0,
-                                            value=0.0, key="add_req_qty_v6")
-                f_po = st.text_input("PO Number", placeholder="e.g., 4500012345", key="add_po_v6")
-                f_po_qty = st.number_input("PO Quantity", min_value=0.0, step=1.0,
-                                           value=0.0, key="add_po_qty_v6")
-            with c3:
-                st.markdown("**Dates** *(leave blank if not available)*")
-                f_epss = st.date_input("EPSS Date", value=None, key="add_epss_date_v6")
-                f_dmd_rec = st.date_input("DMD Received Date", value=None, key="add_dmd_rec_date_v6")
-                f_dmd_sub = st.date_input("DMD Submission Date", value=None, key="add_dmd_sub_date_v6")
-                f_posting = st.date_input("Posting Date", value=None, key="add_posting_date_v6")
-
-            submitted = st.form_submit_button("💾 Save Record", use_container_width=True, type="primary")
-
-            if submitted:
-                if not f_mat or f_mat == "-- Select Material --":
-                    st.error("⚠️ Please select a Material Description")
-                elif not f_funding or f_funding.strip() == "":
-                    st.error("⚠️ Please enter a Source of Fund")
-                else:
-                    record = {
-                        'material_description': f_mat,
-                        'year_of_request': int(f_year),
-                        'funding_source': f_funding.strip(),
-                        'request_quantity': float(f_req_qty) if f_req_qty else None,
-                        'po_number': f_po.strip() if f_po else None,
-                        'po_quantity': float(f_po_qty) if f_po_qty else None,
-                        'epss_date': f_epss,
-                        'dmd_received_date': f_dmd_rec,
-                        'dmd_submission_date': f_dmd_sub,
-                        'posting_date': f_posting,
-                    }
-                    if save_procurement_record(record):
-                        _bust_proc_cache()
-                        log_dashboard_update("Added procurement record", str(f_mat)[:200], 1)
-                        st.success(f"✅ Saved record for {f_mat[:50]}")
-                        st.rerun()
+    with st.form(f"proc_form_v7_{rid}_{st.session_state.get('proc_form_ver', 0)}"):
+        st.caption("Fields marked * are required. The others can be filled in later using Update existing.")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            mat = st.selectbox("Material Description *", materials,
+                               index=materials.index(val('material_description')) if val('material_description') else None)
+            year = st.number_input("Year of Request *", 2000, 2100, int(val('year_of_request') or datetime.now().year))
+            fund = st.text_input("Source of Fund *", val('funding_source') or "")
+            qty = st.number_input("Request Quantity *", min_value=0.0, value=float(val('request_quantity') or 0))
+        with c2:
+            received = st.date_input("DMD Received Date *", day('dmd_received_date'))
+            submitted_on = st.date_input("DMD Submission Date", day('dmd_submission_date'))
+            epss = st.date_input("EPSS Date", day('epss_date'))
+        with c3:
+            po = st.text_input("PO Number", val('po_number') or "")
+            po_qty = st.number_input("PO Quantity", min_value=0.0, value=float(val('po_quantity') or 0))
+            posting = st.date_input("Posting Date (auto from New Deliveries)", day('posting_date'))
+        if st.form_submit_button("💾 Save Record", type="primary", use_container_width=True):
+            missing = [n for n, v in [("Material", mat), ("Source of Fund", fund.strip()),
+                       ("Request Quantity", qty), ("DMD Received Date", received)] if not v]
+            if missing:
+                st.error("⚠️ Please fill: " + ", ".join(missing))
+            elif submitted_on and submitted_on < received:
+                st.error("⚠️ DMD Submission Date is before DMD Received Date.")
+            else:
+                iso = lambda d: d.isoformat() if d else None
+                record = {'material_description': mat, 'year_of_request': int(year),
+                          'funding_source': fund.strip(), 'request_quantity': qty,
+                          'po_number': po.strip() or None, 'po_quantity': po_qty or None,
+                          'epss_date': iso(epss), 'dmd_received_date': iso(received),
+                          'dmd_submission_date': iso(submitted_on), 'posting_date': iso(posting)}
+                ok = update_procurement_record(rid, record) if rid else save_procurement_record(record)
+                if ok:
+                    _bust_proc_cache()
+                    log_dashboard_update("Saved procurement record", mat[:200], 1)
+                    st.session_state['_proc_flash'] = "✅ Saved. The record is now in the table above."
+                    st.session_state['proc_form_ver'] = st.session_state.get('proc_form_ver', 0) + 1
+                    st.rerun()
+    if rid:
+        sure = st.checkbox("I want to delete this record", key=f"proc_sure_{rid}")
+        if st.button("🗑️ Delete", disabled=not sure, key="del_proc_v7") and delete_procurement_record(rid):
+            _bust_proc_cache()
+            log_dashboard_update("Deleted procurement record", f"ID {rid}", 1)
+            st.rerun()
 
 
 # ===================================================
@@ -9103,7 +8750,7 @@ def render_procurement_lead_time_tab():
 
     if proc_df.empty:
         _sync_kpi_avg_proc_lead(None)
-        st.info("📭 No procurement lead time records yet. Use '➕ Quick Add New Procurement Record' below.")
+        st.info("📭 No procurement lead time records yet. Add one with the form below.")
         fallback_materials = []
         if base_df is not None and not base_df.empty and 'Material Description' in base_df.columns:
             fallback_materials = sorted(
@@ -9149,6 +8796,10 @@ def render_procurement_lead_time_tab():
     # 3) FILTERS
     # ============================================
     st.markdown("### 🔍 Filters")
+    prog_opts = ["All"] + _proc_programs()
+    st.session_state['proc_program_v7'] = _proc_selected_program()
+    st.selectbox("Program", prog_opts, key="proc_program_v7")
+    proc_df = _proc_by_program(proc_df)
     fc1, fc2, fc3, fc4 = st.columns([1, 1, 1, 2])
 
     with fc1:
@@ -9191,34 +8842,24 @@ def render_procurement_lead_time_tab():
     avg_proc_process = filtered['Procurement Process Time'].dropna().mean() if not filtered.empty else 0
     _sync_kpi_avg_proc_lead(int(round(avg_proc_lead)) if pd.notna(avg_proc_lead) else 0)
 
-    k1, k2, k3 = st.columns(3)
-    with k1:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 12px; padding: 15px; text-align: center; color: white;'>
-            <p style='margin: 0; font-size: 13px; opacity: 0.9;'>⏱️ Avg DMD Processing</p>
-            <p style='margin: 5px 0 0 0; font-size: 28px; font-weight: bold;'>{round(avg_dmd_proc) if pd.notna(avg_dmd_proc) else 0} days</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with k2:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 12px; padding: 15px; text-align: center; color: white;'>
-            <p style='margin: 0; font-size: 13px; opacity: 0.9;'>📦 Avg Procurement Lead</p>
-            <p style='margin: 5px 0 0 0; font-size: 28px; font-weight: bold;'>{round(avg_proc_lead) if pd.notna(avg_proc_lead) else 0} days</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with k3:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #fa709a 0%, #fee140 100%); border-radius: 12px; padding: 15px; text-align: center; color: white;'>
-            <p style='margin: 0; font-size: 13px; opacity: 0.9;'>📅 Avg. Days Outstanding</p>
-            <p style='margin: 5px 0 0 0; font-size: 28px; font-weight: bold;'>{round(avg_proc_process) if pd.notna(avg_proc_process) else 0} days</p>
-        </div>
-        """, unsafe_allow_html=True)
+    cards = [("Records", len(filtered), ""), ("Avg DMD Processing", avg_dmd_proc, " d"),
+             ("Avg Procurement Lead", avg_proc_lead, " d"), ("Avg Days Outstanding", avg_proc_process, " d")]
+    for col, (name, v, unit) in zip(st.columns(4), cards):
+        col.markdown(f"<div style='background:#E9E6F7;border-radius:10px;padding:12px;text-align:center'>"
+                     f"<div style='font-size:34px;color:#00A896'>{round(v) if pd.notna(v) else 0}{unit}</div>"
+                     f"<div style='color:#222'>{name}</div></div>", unsafe_allow_html=True)
 
     st.markdown("---")
 
     # ============================================
     # 5) SMART TABLE
     # ============================================
+    if st.session_state['user']['role'] == 'admin':
+        with st.expander("➕ ADD NEW RECORD  /  ✏️ UPDATE EXISTING", expanded=False):
+            _render_quick_add_form(material_options)
+    else:
+        st.caption("🔒 Only admin users can add or update records.")
+
     st.markdown("### 🧠 Health Program Procurement Lead Time — Smart Summary")
     smart_df = build_smart_procurement_table(filtered, material_options)
 
@@ -9412,218 +9053,63 @@ def render_procurement_lead_time_tab():
     st.markdown("---")
 
     # ============================================
-    # 6) LEAD TIME ANALYSIS
-    # ============================================
+    # 6) DASHBOARD CHARTS
     st.markdown("### 📈 Lead Time Analysis")
-    viz_df = filtered.dropna(subset=['DMD Processing Days']).copy()
-    if not viz_df.empty:
-        vc1, vc2 = st.columns(2)
-        with vc1:
-            trend_source = filtered.copy()
-            trend_source['Effective_Days'] = trend_source['Procurement Lead Time'].fillna(
-                trend_source['Procurement Process Time']
-            )
-            trend_source = trend_source.dropna(subset=['dmd_submission_date', 'Effective_Days'])
-            if not trend_source.empty:
-                trend_source['Month'] = trend_source['dmd_submission_date'].dt.strftime('%b-%Y')
-                monthly = trend_source.groupby('Month').agg({
-                    'Effective_Days': 'mean',
-                    'DMD Processing Days': 'mean'
-                }).reset_index()
-                try:
-                    monthly['sort_key'] = pd.to_datetime(monthly['Month'], format='%b-%Y')
-                    monthly = monthly.sort_values('sort_key').drop(columns=['sort_key'])
-                except Exception:
-                    pass
+    teal, amber, red = '#00A896', '#F2A900', '#E8506E'
+    target = st.number_input("On-time target (days after DMD submission)", 30, 1000, 180, 10, key="proc_target_v7")
 
-                fig_trend = go.Figure()
-                fig_trend.add_trace(go.Scatter(
-                    x=monthly['Month'], y=monthly['Effective_Days'].round(0),
-                    mode='lines+markers', name='Procurement (Lead or Process)',
-                    line=dict(color='#f5576c', width=3), marker=dict(size=8)
-                ))
-                fig_trend.add_trace(go.Scatter(
-                    x=monthly['Month'], y=monthly['DMD Processing Days'].round(0),
-                    mode='lines+markers', name='DMD Processing Days',
-                    line=dict(color='#11998e', width=3), marker=dict(size=8)
-                ))
-                fig_trend.update_layout(
-                    title='Average Lead Time Trend by Month',
-                    xaxis_title='Month', yaxis_title='Days',
-                    height=400, xaxis_tickangle=-45
-                )
-                st.plotly_chart(fig_trend, use_container_width=True)
-        with vc2:
-            dist_df = filtered.dropna(subset=['Procurement Lead Time'])
-            if not dist_df.empty:
-                fig_hist = px.histogram(
-                    dist_df, x='Procurement Lead Time', nbins=20,
-                    title='Distribution of Procurement Lead Time (Posted only)',
-                    color_discrete_sequence=['#667eea']
-                )
-                fig_hist.update_layout(
-                    height=400, xaxis_title='Days', yaxis_title='Count',
-                    xaxis=dict(tickformat='d')
-                )
-                st.plotly_chart(fig_hist, use_container_width=True)
+    def _show(fig, title, height=330):
+        fig.update_layout(title=title, height=height, paper_bgcolor='white', plot_bgcolor='white', font=dict(color='#222'),
+                          margin=dict(l=20, r=30, t=60, b=20), legend=dict(orientation='h', y=-0.15))
+        with st.container(border=True):
+            st.plotly_chart(fig, use_container_width=True, theme=None)
+
+    done = filtered.dropna(subset=['Procurement Lead Time']).copy()
+    if not done.empty:
+        a, b = st.columns(2)
+        with a:
+            _show(go.Figure(go.Indicator(
+                mode='gauge+number', value=100 * (done['Procurement Lead Time'] <= target).mean(),
+                number=dict(suffix='%', valueformat='.1f'),
+                gauge=dict(axis=dict(range=[0, 100]), bar=dict(color=teal, thickness=1),
+                           threshold=dict(value=95, line=dict(color='red', width=3))))), "On-Time Rate vs 95% Target")
+        with b:
+            fund = done.groupby('funding_source')['Procurement Lead Time'].mean().round(0).reset_index()
+            fig = px.pie(fund, names='funding_source', values='Procurement Lead Time', hole=0.65,
+                         color_discrete_sequence=[teal, amber, '#5B6EF5', red, '#8E5BD0'])
+            fig.update_traces(texttemplate='%{label}<br>%{value} d')
+            _show(fig, "Avg Lead Time by Source of Fund")
+
+        # Top 10 on its own row
+        top = done.groupby('material_description')[['Procurement Lead Time']].mean().round(0)
+        top = top.nlargest(10, 'Procurement Lead Time').iloc[::-1].reset_index()
+        days = top['Procurement Lead Time']
+        fig = go.Figure(go.Bar(
+            x=days, y=top['material_description'].str[:60], orientation='h',
+            marker_color=[red if v > target else teal for v in days],
+            text=days.astype(int).astype(str) + ' d', textposition='outside'))
+        fig.add_vline(x=target, line_dash='dash', line_color='#555', annotation_text=f"Target {target} d")
+        fig.update_yaxes(automargin=True)
+        _show(fig, "Top 10 Materials by Avg Lead Time (red = over target)", 460)
     else:
-        st.info("Not enough data to generate visualizations.")
+        st.info("No posted records yet for this selection.")
 
-    st.markdown("---")
-
-    # ============================================
-    # 7) TOP 10
-    # ============================================
-    st.markdown("#### 🏆 Top 10 Materials by Avg Procurement Lead Time")
-    top_src = filtered.dropna(subset=['Procurement Lead Time'])
-    top_src = top_src[
-        top_src['material_description'].notna() &
-        (top_src['material_description'].astype(str).str.strip() != "")
-    ]
-    if not top_src.empty:
-        top_mat = top_src.groupby('material_description').agg({
-            'Procurement Lead Time': 'mean',
-            'DMD Processing Days': 'mean',
-            'po_number': 'count'
-        }).round(0).sort_values('Procurement Lead Time', ascending=False).head(10).reset_index()
-        top_mat = top_mat.rename(columns={'po_number': 'PO Count'})
-
-        def _mat_label(row):
-            mat = str(row['material_description'])
-            return mat[:55] + '…' if len(mat) > 55 else mat
-
-        top_mat['label'] = top_mat.apply(_mat_label, axis=1)
-
-        fig_top = go.Figure()
-        fig_top.add_trace(go.Bar(
-            y=top_mat['label'],
-            x=top_mat['Procurement Lead Time'],
-            name='Procurement Lead Time',
-            orientation='h',
-            marker_color='#f5576c',
-            text=top_mat['Procurement Lead Time'].astype(int).astype(str) + 'd',
-            textposition='outside',
-            customdata=top_mat[['DMD Processing Days', 'PO Count']].values,
-            hovertemplate=(
-                "<b>%{y}</b><br>"
-                "Procurement Lead Time: %{x:.0f} days<br>"
-                "DMD Processing: %{customdata[0]:.0f} days<br>"
-                "PO Count: %{customdata[1]}"
-                "<extra></extra>"
-            )
-        ))
-        fig_top.update_layout(
-            title="Top 10 Materials by Average Procurement Lead Time (Posted only)",
-            height=max(400, 35 * len(top_mat) + 80),
-            xaxis_title='Average Days',
-            yaxis=dict(autorange='reversed'),
-            margin=dict(l=320, r=60)
-        )
-        st.plotly_chart(fig_top, use_container_width=True)
+    # Delay risk per PO, including orders still open
+    st.markdown("#### ⚠️ Delay Risk by Item and PO")
+    risk = filtered.copy()
+    risk['Days'] = risk['Procurement Lead Time'].fillna(risk['Procurement Process Time'])
+    risk = risk[risk['Days'] > target].copy()
+    if risk.empty:
+        st.success("No item is over the target for this selection.")
     else:
-        st.info("No materials with procurement lead time data to display.")
-
-    st.markdown("---")
-
-    # ============================================
-    # 8) EDITABLE RECORDS
-    # ============================================
-    st.markdown("### 📋 Procurement Lead Time Records")
-    st.caption("Edit any cell, add a row (+) or delete rows — every change is saved automatically and the tables above update right away.")
-
-    display_cols = [
-        'material_description', 'year_of_request', 'funding_source',
-        'request_quantity', 'po_number', 'po_quantity',
-        'Delivered Qty', 'PO Qty Variance',
-        'epss_date', 'dmd_received_date', 'dmd_submission_date', 'posting_date',
-        'DMD Processing Days', 'Procurement Lead Time', 'Procurement Process Time'
-    ]
-    available_cols = [c for c in display_cols if c in filtered.columns]
-    table_df = filtered[available_cols].copy()
-    row_ids = filtered['id'].reset_index(drop=True).tolist() if 'id' in filtered.columns else []
-
-    for col in ['epss_date', 'dmd_received_date', 'dmd_submission_date', 'posting_date']:
-        if col in table_df.columns:
-            table_df[col] = table_df[col].dt.strftime('%Y-%m-%d')
-    for col in ['DMD Processing Days', 'Procurement Lead Time', 'Procurement Process Time']:
-        if col in table_df.columns:
-            table_df[col] = table_df[col].apply(lambda x: int(round(x)) if pd.notna(x) else "")
-    for col in ['request_quantity', 'po_quantity', 'Delivered Qty', 'PO Qty Variance']:
-        if col in table_df.columns:
-            table_df[col] = table_df[col].apply(
-                lambda x: f"{int(x):,}" if pd.notna(x) and x != "" else ""
-            )
-
-    table_df = table_df.where(pd.notna(table_df), "")
-    for col in table_df.columns:
-        table_df[col] = table_df[col].apply(
-            lambda x: "" if x is None or (isinstance(x, float) and pd.isna(x)) else x
-        )
-    table_df = table_df.reset_index(drop=True)
-
-    st.session_state['_proc_row_ids'] = row_ids
-    _ed_key = f"proc_lead_editor_v6_{st.session_state.get('proc_editor_ver', 0)}"
-    _flash = st.session_state.pop('_proc_flash', None)
-    _flash_err = st.session_state.pop('_proc_flash_err', None)
-    if _flash:
-        st.success(_flash)
-    if _flash_err:
-        st.error(_flash_err)
-
-    if st.session_state['user']['role'] == 'admin':
-        edited = st.data_editor(
-            table_df,
-            use_container_width=True,
-            hide_index=True,
-            num_rows="dynamic",
-            key=_ed_key,
-            on_change=_proc_autosave,
-            args=(_ed_key,),
-            column_config={
-                'material_description': st.column_config.SelectboxColumn(
-                    'Material Description', width='large', options=material_options, required=True
-                ),
-                'year_of_request': st.column_config.NumberColumn('Year', width='small'),
-                'funding_source': st.column_config.TextColumn('Source of Fund', width='small'),
-                'request_quantity': st.column_config.TextColumn('Req Qty', width='small'),
-                'po_number': st.column_config.TextColumn('PO Number', width='medium'),
-                'po_quantity': st.column_config.TextColumn('PO Qty', width='small'),
-                'Delivered Qty': st.column_config.TextColumn('Delivered Qty', width='small', disabled=True),
-                'PO Qty Variance': st.column_config.TextColumn('PO Qty Variance', width='small', disabled=True),
-                'epss_date': st.column_config.TextColumn('EPSS Date', width='small'),
-                'dmd_received_date': st.column_config.TextColumn('DMD Rcvd', width='small'),
-                'dmd_submission_date': st.column_config.TextColumn('DMD Sub', width='small'),
-                'posting_date': st.column_config.TextColumn('Posting Date (Auto)', width='small'),
-                'DMD Processing Days': st.column_config.NumberColumn('DMD Proc.', disabled=True, width='small', format='%d'),
-                'Procurement Lead Time': st.column_config.NumberColumn('Proc. Lead', disabled=True, width='small', format='%d'),
-                'Procurement Process Time': st.column_config.NumberColumn('Proc. Process', disabled=True, width='small', format='%d'),
-            }
-        )
-
-        st.markdown("##### 🗑️ Delete Records")
-        del_col1, del_col2 = st.columns([3, 1])
-        with del_col1:
-            delete_options = filtered.apply(
-                lambda r: f"ID {int(r['id'])} | {str(r['material_description'])[:40]} | PO {r.get('po_number', 'N/A')}",
-                axis=1
-            ).tolist()
-            delete_map = dict(zip(delete_options, filtered['id'].astype(int).tolist()))
-            to_delete = st.selectbox("Select a record to delete", ["-- Select --"] + delete_options, key="del_record_select_v6")
-        with del_col2:
-            st.markdown("<br>", unsafe_allow_html=True)
-            if st.button("🗑️ Delete", use_container_width=True, type="secondary",
-                         disabled=(to_delete == "-- Select --"), key="del_proc_v6"):
-                if to_delete in delete_map:
-                    if delete_procurement_record(delete_map[to_delete]):
-                        _bust_proc_cache()
-                        log_dashboard_update("Deleted procurement record", str(to_delete)[:200], 1)
-                        st.success("✅ Record deleted")
-                        st.rerun()
-    else:
-        st.dataframe(table_df, use_container_width=True, hide_index=True)
-
-    st.markdown("---")
-    _render_quick_add_form(material_options)
+        risk['Days Over Target'] = risk['Days'] - target
+        risk['State'] = np.where(risk['posting_date'].isna(), "🔴 Still open", "🟡 Posted late")
+        risk['po_number'] = risk['po_number'].fillna("No PO yet")
+        risk = risk.sort_values(['State', 'Days Over Target'], ascending=False)
+        st.dataframe(
+            risk[['material_description', 'po_number', 'State', 'Days', 'Days Over Target']].rename(
+                columns={'material_description': 'Item', 'po_number': 'PO Number'}),
+            use_container_width=True, hide_index=True)
 
 
 # ---- Render the tab content ----
@@ -10227,9 +9713,236 @@ with tab7:
             st.info("No new deliveries data available. Please upload data to the New_deliveries table in Supabase.")
             st.caption("Expected columns: material_description, posting_date, purchase_order, quantity")
 # ---------------------------------------------------
+# DASHBOARD (end): Stock Distribution Across Hubs by MOS, Branch Ranking, Program Performance
+# ---------------------------------------------------
+if page == "Dashboard" and not df_filtered.empty:
+    # Initialize other variables
+    total_cv_materials = 0
+    low_variation = 0
+    moderate_variation = 0
+    high_variation = 0
+    low_pct = 0
+    mod_pct = 0
+    high_pct = 0
+    top_branch = "N/A"
+    bottom_branch = "N/A"
+    top_score = 0
+    bottom_score = 0
+    top_program = "N/A"
+    bottom_program = "N/A"
+    top_program_score = 0
+    bottom_program_score = 0
+
+    # SECTION 4: HUBS DISTRIBUTION
+    st.markdown("---")
+    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📍 Stock Distribution Across Hubs by MOS</h2>", unsafe_allow_html=True)
+
+    if 'CV Category' in df_filtered.columns and not df_filtered.empty:
+        cv_counts = df_filtered['CV Category'].value_counts()
+        total_cv_materials = len(df_filtered[df_filtered['CV Category'] != 'Unknown'])
+
+        low_variation = cv_counts.get('Low variation', 0)
+        moderate_variation = cv_counts.get('Moderate variation', 0)
+        high_variation = cv_counts.get('High variation', 0)
+
+        if total_cv_materials > 0:
+            low_pct = (low_variation / total_cv_materials * 100)
+            mod_pct = (moderate_variation / total_cv_materials * 100)
+            high_pct = (high_variation / total_cv_materials * 100)
+
+        col1, col2, col3, col4 = st.columns(4)
+        with col1:
+            st.metric("📊 Total Materials", total_cv_materials)
+        with col2:
+            st.metric("🟢 Low Variation (<50%)", f"{low_variation} ({low_pct:.1f}%)")
+        with col3:
+            st.metric("🟡 Moderate Variation (50-100%)", f"{moderate_variation} ({mod_pct:.1f}%)")
+        with col4:
+            st.metric("🔴 High Variation (>100%)", f"{high_variation} ({high_pct:.1f}%)")
+    else:
+        st.info("CV Category data not available")
+
+    # SECTION 5: BRANCH RANKING
+    st.markdown("---")
+    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>🏆 Branch Ranking</h2>", unsafe_allow_html=True)
+    st.caption("Availability = materials with HMOS ≥ 0.5 (at least 2 weeks of stock)")
+    st.caption("Ranking based on: Availability Score (0-4) + Avg HMOS Score (0-2) + Stock-out Score (0-3) = Max 9 points")
+
+    if branch_amc_data is not None and not branch_amc_data.empty and not df.empty:
+        branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
+        amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
+        rankings = []
+
+        for amc_branch in amc_branch_cols:
+            stock_col = None
+            for bc in branch_stock_cols:
+                if amc_branch == bc:
+                    stock_col = bc
+                    break
+
+            if stock_col and stock_col in df.columns and amc_branch in branch_amc_data.columns:
+                try:
+                    merged = pd.merge(
+                        df[['Material Description', stock_col]].dropna(subset=['Material Description']), 
+                        branch_amc_data[['Material Description', amc_branch]].dropna(subset=['Material Description']), 
+                        on='Material Description', 
+                        how='inner'
+                    )
+
+                    if not merged.empty:
+                        stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
+                        amc_values = pd.to_numeric(merged[amc_branch + '_y'], errors='coerce').fillna(1)
+                        amc_values = amc_values.replace(0, 1)
+                        branch_hmos = (stock_values / amc_values).values
+
+                        Availability_count = np.sum(branch_hmos >= 0.5)
+                        total_materials_branch = len(branch_hmos)
+                        valid_hmos = branch_hmos[branch_hmos > 0]
+                        avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
+                        stock_out_materials = total_materials_branch - Availability_count
+
+                        if total_materials_branch > 0:
+                            Availability_pct = (Availability_count / total_materials_branch * 100)
+                            if Availability_pct == 100:
+                                Availability_points = 4
+                            elif Availability_pct >= 85:
+                                Availability_points = 3
+                            elif Availability_pct >= 75:
+                                Availability_points = 2
+                            elif Availability_pct >= 55:
+                                Availability_points = 1
+                            else:
+                                Availability_points = 0
+                        else:
+                            Availability_points = 0
+
+                        if 2 <= avg_hmos <= 4:
+                            hmos_points = 2
+                        elif (1 <= avg_hmos < 2) or (4 < avg_hmos <= 6):
+                            hmos_points = 1
+                        else:
+                            hmos_points = 0
+
+                        if stock_out_materials <= 10:
+                            stockout_points = 3
+                        elif stock_out_materials <= 20:
+                            stockout_points = 2
+                        else:
+                            stockout_points = 0
+
+                        total_score = Availability_points + hmos_points + stockout_points
+
+                        rankings.append({
+                            'Branch': amc_branch,
+                            'Total Score': total_score
+                        })
+                except Exception:
+                    continue
+
+        if rankings:
+            rankings_df = pd.DataFrame(rankings).sort_values('Total Score', ascending=False)
+            top_branch = rankings_df.iloc[0]['Branch']
+            bottom_branch = rankings_df.iloc[-1]['Branch']
+            top_score = rankings_df.iloc[0]['Total Score']
+            bottom_score = rankings_df.iloc[-1]['Total Score']
+
+            col1, col2 = st.columns(2)
+            with col1:
+                st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🏆 TOP BRANCH</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_branch}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {top_score}/9 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+            with col2:
+                st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM BRANCH</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_branch}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_score}/9 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+        else:
+            st.info("No branch ranking data available")
+    else:
+        st.info("Branch AMC data not available for ranking")
+
+    # SECTION 6: PROGRAM PERFORMANCE
+    st.markdown("---")
+    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📊 Program Performance</h2>", unsafe_allow_html=True)
+    st.caption("Ranking based on: Availability (100%=1), SAP (≥65%=1), Stock-out Rate (0%=1), Overstock Rate (0%=1), Avg NMOS (6-18 months; vaccines 4-10 = 1) = Max 5 points")
+
+    if google_sheets and len(google_sheets) > 0 and not df.empty:
+        program_metrics = []
+        for program_name, program_df in google_sheets.items():
+            if program_df.empty or 'Material Description' not in program_df.columns:
+                continue
+
+            merged = program_df[['Material Description']].merge(
+                df[['Material Description', 'NMOS']], on='Material Description', how='left'
+            )
+            nmos_values = pd.to_numeric(merged['NMOS'], errors='coerce').dropna()
+
+            if len(nmos_values) > 0:
+                composite_score = 0
+                Availability_prog = (nmos_values > 1).mean() * 100
+                if Availability_prog == 100:
+                    composite_score += 1
+                sap_prog = nmos_range_stats(merged)[0]
+                if sap_prog >= 65:
+                    composite_score += 1
+                stock_out_rate = (nmos_values < 1).mean() * 100
+                if stock_out_rate == 0:
+                    composite_score += 1
+                overstock_rate = nmos_range_stats(merged)[1]
+                if overstock_rate == 0:
+                    composite_score += 1
+                avg_nmos_prog = nmos_values.mean()
+                _lo_p, _hi_p = program_levels(program_name)
+                if _lo_p <= avg_nmos_prog <= _hi_p:
+                    composite_score += 1
+
+                program_metrics.append({
+                    'Program': program_name,
+                    'Composite Score': composite_score
+                })
+
+        if program_metrics:
+            prog_df = pd.DataFrame(program_metrics).sort_values('Composite Score', ascending=False)
+            top_program = prog_df.iloc[0]['Program']
+            bottom_program = prog_df.iloc[-1]['Program']
+            top_program_score = prog_df.iloc[0]['Composite Score']
+            bottom_program_score = prog_df.iloc[-1]['Composite Score']
+
+            col1, col2 = st.columns(2)
+            with col1:
+                st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🥇 TOP PROGRAM</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_program}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {top_program_score}/5 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+            with col2:
+                st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM PROGRAM</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_program}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_program_score}/5 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+        else:
+            st.info("No program data available for comparison")
+    else:
+        st.info("Google Sheets data not available for program comparison")
+
+    st.markdown("---")
+
+# ---------------------------------------------------
 # Download Filtered Data
 # ---------------------------------------------------
-if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns and page != "Advanced Analytics" and page != "Executive Summary":
+if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns:
     st.divider()
     st.download_button(label="📥 Download Full Data (Excel)", data=display_df_filtered.pipe(_xl), 
                       file_name=f"full_stock_dashboard_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx", 
