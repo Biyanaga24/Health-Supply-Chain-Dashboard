@@ -3807,6 +3807,9 @@ if _filters_visible:
             box-shadow: 0 4px 16px rgba(26, 82, 118, 0.12);
         }
         div.st-key-sel_panel > div[data-testid="stVerticalBlock"] { gap: 0.4rem; }
+        /* zero-height helper frames (JS injectors) must not add a flex gap */
+        div[data-testid="stElementContainer"]:has(> iframe[height="0"]),
+        div[data-testid="stElementContainer"]:has(iframe[height="0"]) { position: absolute; width: 0; height: 0; margin: 0; overflow: hidden; }
         div.st-key-sel_panel div[data-testid="stHorizontalBlock"] { padding: 0 16px; gap: 14px; }
         div.st-key-sel_panel label p { font-weight: 700 !important; color: #1a5276 !important; font-size: 14px !important; }
         </style>
@@ -4466,7 +4469,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.35rem;
 </style>
 """, unsafe_allow_html=True)
 
-_SB.markdown("<h4 style='margin:0;padding:0'>Navigation</h4>", unsafe_allow_html=True)
+_SB.markdown("#### Navigation")
 for _pg, _subs in NAV_TREE.items():
     _active = (st.session_state.nav_page == _pg)
     _open = _pg in st.session_state.nav_expanded
@@ -5374,8 +5377,6 @@ else:
         <h1 class="sm-app-title">📦 STOCK MANAGEMENT TOOL</h1>
     </div>
     """, unsafe_allow_html=True)
-    st.markdown("---")
-
 
     # Section selector (linked to the sidebar) - only the selected section is rendered
     tab_dash = tab1 = tab3 = tab4 = tab6 = tab7 = _NO_TAB
