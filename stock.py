@@ -614,7 +614,7 @@ div[data-testid="stPopoverBody"] { width: min(440px, 92vw) !important; max-heigh
 # ---------------------------------------------------
 _XL_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
-def _xl(df, sheet_name="Data"):
+def _xl_build(df, sheet_name="Data"):
     """Convert a DataFrame to styled .xlsx bytes for st.download_button."""
     from openpyxl.styles import Font as _F, PatternFill as _P, Alignment as _A
     d = df.copy()
@@ -641,6 +641,17 @@ def _xl(df, sheet_name="Data"):
             ws.auto_filter.ref = ws.dimensions
     out.seek(0)
     return out.getvalue()
+
+
+_xl_build_cached = st.cache_data(show_spinner=False, max_entries=48)(_xl_build)
+
+
+def _xl(df, sheet_name="Data"):
+    """Cached: the same table is not re-written to Excel on every rerun (search, tab switch, ...)."""
+    try:
+        return _xl_build_cached(df, sheet_name)
+    except Exception:
+        return _xl_build(df, sheet_name)
 
 
 # ---------------------------------------------------
@@ -3793,6 +3804,7 @@ with _SB:
 
 _title_slot = st.container()
 _sel_slot = st.container(key="sel_panel")   # 🎯 Selection sits between the title and the page content
+_quick_slot = st.container()                  # quick-access buttons for the most used sections
 _FILTER_PAGES = ("Dashboard", "Stock Status Report", "Inbound", "Outbound")
 _filters_visible = st.session_state.get('nav_page', 'Dashboard') in _FILTER_PAGES
 _fc = None
@@ -5384,6 +5396,34 @@ else:
     </div>
     """, unsafe_allow_html=True)
 
+    # Quick access: the most used sections, also available in the main panel (same targets as the sidebar)
+    _QUICK = [("📊 Dashboard", "Dashboard", None), ("📋 Stock Status Report", "Stock Status Report", None),
+              ("📍 Hubs Distribution", "Outbound", 0), ("💡 Decision Briefs", "Inbound", 0),
+              ("🚚 New Deliveries", "Inbound", 2)]
+    _QUICK = [q for q in _QUICK if q[1] in NAV_TREE]
+    if _QUICK:
+        with _quick_slot:
+            st.markdown("""
+            <style>
+            div[class*="st-key-quick_"] button { font-weight: 700 !important; border-radius: 10px !important; }
+            div[class*="st-key-quick_"] button[kind="primary"],
+            div[class*="st-key-quick_"] button[data-testid="stBaseButton-primary"] {
+                background-color: #27ae60 !important; border-color: #27ae60 !important; color: #ffffff !important; }
+            div[class*="st-key-quick_"] button[kind="primary"] p,
+            div[class*="st-key-quick_"] button[data-testid="stBaseButton-primary"] p { color: #ffffff !important; }
+            </style>
+            """, unsafe_allow_html=True)
+            for _qcol, (_ql, _qp, _qi) in zip(st.columns(len(_QUICK)), _QUICK):
+                _q_active = (page == _qp) and (_qi is None or st.session_state.nav_sub.get(_qp, 0) == _qi)
+                with _qcol:
+                    if st.button(_ql, key=f"quick_{_qp}_{_qi}", use_container_width=True,
+                                 type="primary" if _q_active else "secondary"):
+                        if not _q_active:
+                            _go_nav(_qp, _qi)
+                            if _qi is not None:
+                                st.session_state.nav_expanded.add(_qp)
+                            st.rerun()
+
     # Section selector (linked to the sidebar) - only the selected section is rendered
     tab_dash = tab1 = tab3 = tab4 = tab6 = tab7 = _NO_TAB
     aa_tab1 = aa_tab2 = aa_tab4 = aa_tab5 = aa_tab6 = aa_tab9 = _NO_TAB
@@ -5994,8 +6034,7 @@ with tab1:
             )
 
             if search_query != st.session_state.search_query:
-                st.session_state.search_query = search_query
-                st.rerun()
+                st.session_state.search_query = search_query     # same run continues: no second full rerun
 
             search_df = display_df_filtered.copy()
 
@@ -6147,608 +6186,613 @@ with tab1:
             st.markdown("---")
             st.markdown("<h4 style='font-size: 20px; font-weight: bold; font-family: Times New Roman;'>📥 Download Report</h4>", unsafe_allow_html=True)
 
-            from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+            _rep_sig = (tuple(selected_programs_list), bool(show_all_programs), subcategory_filter,
+                        tuple(material_filter or ()), tuple(status_filter or ()), tuple(risk_type_filter or ()),
+                        len(df_filtered), st.session_state.get("data_timestamp"))
+            st.caption("The Excel report is built on demand so searching and switching sections stay fast.")
+            if st.button("⚙️ Prepare Excel report", key="prep_report_btn", use_container_width=True):
+                with st.spinner("Building the Excel report..."):
+                    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
-            try:
-                from openpyxl.worksheet.errors import IgnoredError
-                _HAS_IGNORED_ERRORS = True
-            except Exception:
-                IgnoredError = None
-                _HAS_IGNORED_ERRORS = False
+                    try:
+                        from openpyxl.worksheet.errors import IgnoredError
+                        _HAS_IGNORED_ERRORS = True
+                    except Exception:
+                        IgnoredError = None
+                        _HAS_IGNORED_ERRORS = False
 
-            # ------------------------------------------------------------------
-            # 1) Determine report_columns (Material Description → TMOS)
-            # ------------------------------------------------------------------
-            report_columns = []
-            if 'Material Description' in df_filtered.columns:
-                report_columns.append('Material Description')
+                    # ------------------------------------------------------------------
+                    # 1) Determine report_columns (Material Description → TMOS)
+                    # ------------------------------------------------------------------
+                    report_columns = []
+                    if 'Material Description' in df_filtered.columns:
+                        report_columns.append('Material Description')
 
-            all_columns = list(df_filtered.columns)
+                    all_columns = list(df_filtered.columns)
 
-            columns_to_exclude = ['Stock Status', 'Risk of Stock', 'Hubs%', 'Head Office%',
-                                  'Distr. Gap', 'CV (%)', 'CV Category', 'Has Expiry Risk',
-                                  'Expiry Risk Details', 'Assigned Subcategory', 'Risk Type', 'DOS',
-                                  'GF_MOS', 'GF_Qty']
+                    columns_to_exclude = ['Stock Status', 'Risk of Stock', 'Hubs%', 'Head Office%',
+                                          'Distr. Gap', 'CV (%)', 'CV Category', 'Has Expiry Risk',
+                                          'Expiry Risk Details', 'Assigned Subcategory', 'Risk Type', 'DOS',
+                                          'GF_MOS', 'GF_Qty']
 
-            if 'Material Description' in all_columns and 'TMOS' in all_columns:
-                mat_index = all_columns.index('Material Description')
-                tmos_index = all_columns.index('TMOS')
-                all_cols_between = all_columns[mat_index:tmos_index + 1]
+                    if 'Material Description' in all_columns and 'TMOS' in all_columns:
+                        mat_index = all_columns.index('Material Description')
+                        tmos_index = all_columns.index('TMOS')
+                        all_cols_between = all_columns[mat_index:tmos_index + 1]
 
-                if 'AMC' in all_cols_between and 'NMOS' in all_cols_between:
-                    for col in all_cols_between:
-                        if col not in columns_to_exclude:
-                            report_columns.append(col)
-                    if 'AMC' in report_columns:
-                        amc_pos = report_columns.index('AMC')
-                        report_columns.insert(amc_pos + 1, 'NMOS')
-                else:
-                    for col in all_cols_between:
-                        if col not in columns_to_exclude:
-                            report_columns.append(col)
-            else:
-                for col in all_columns:
-                    if col not in columns_to_exclude:
-                        report_columns.append(col)
+                        if 'AMC' in all_cols_between and 'NMOS' in all_cols_between:
+                            for col in all_cols_between:
+                                if col not in columns_to_exclude:
+                                    report_columns.append(col)
+                            if 'AMC' in report_columns:
+                                amc_pos = report_columns.index('AMC')
+                                report_columns.insert(amc_pos + 1, 'NMOS')
+                        else:
+                            for col in all_cols_between:
+                                if col not in columns_to_exclude:
+                                    report_columns.append(col)
+                    else:
+                        for col in all_columns:
+                            if col not in columns_to_exclude:
+                                report_columns.append(col)
 
-            report_columns = [c for c in dict.fromkeys(report_columns) if c not in ('GF_MOS', 'GF_Qty')]
-            if 'Material Description' in report_columns:
-                report_columns.remove('Material Description')
-                report_columns.insert(0, 'Material Description')
+                    report_columns = [c for c in dict.fromkeys(report_columns) if c not in ('GF_MOS', 'GF_Qty')]
+                    if 'Material Description' in report_columns:
+                        report_columns.remove('Material Description')
+                        report_columns.insert(0, 'Material Description')
 
-            # ------------------------------------------------------------------
-            # 2) Column classification
-            # ------------------------------------------------------------------
-            TEXT_COLUMNS  = {'Material Description', 'Status', 'Expiry'}
-            PO_COLUMNS    = {'GIT_PO', 'LC_PO', 'WB_PO', 'TMD_PO'}
-            FLOAT_COLUMNS = {'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS', 'GF_MOS'}
+                    # ------------------------------------------------------------------
+                    # 2) Column classification
+                    # ------------------------------------------------------------------
+                    TEXT_COLUMNS  = {'Material Description', 'Status', 'Expiry'}
+                    PO_COLUMNS    = {'GIT_PO', 'LC_PO', 'WB_PO', 'TMD_PO'}
+                    FLOAT_COLUMNS = {'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS', 'GF_MOS'}
 
-            BRANCH_COLUMNS = {c for c in report_columns if 'Branch' in c}
+                    BRANCH_COLUMNS = {c for c in report_columns if 'Branch' in c}
 
-            FIXED_WIDTHS = {
-                'Expiry': 48,
-                'Status': 50,
-            }
-            MD_WIDTH = 32
+                    FIXED_WIDTHS = {
+                        'Expiry': 48,
+                        'Status': 50,
+                    }
+                    MD_WIDTH = 32
 
-            # ------------------------------------------------------------------
-            # 3) Build clean data
-            # ------------------------------------------------------------------
-            def _is_subcategory_header(material):
-                if not isinstance(material, str):
-                    return False
-                for parent, meta in PROGRAM_HIERARCHY.items():
-                    if material.strip() in meta.get("subcategories", []):
-                        return True
-                return False
+                    # ------------------------------------------------------------------
+                    # 3) Build clean data
+                    # ------------------------------------------------------------------
+                    def _is_subcategory_header(material):
+                        if not isinstance(material, str):
+                            return False
+                        for parent, meta in PROGRAM_HIERARCHY.items():
+                            if material.strip() in meta.get("subcategories", []):
+                                return True
+                        return False
 
-            def _clean_text(s):
-                if s is None:
-                    return None
-                try:
-                    if pd.isna(s):
-                        return None
-                except Exception:
-                    pass
-                s = str(s).strip().lstrip("'\"")
-                if s == "" or s.lower() == "nan":
-                    return None
-                if s.endswith(".0") and s[:-2].replace(".", "", 1).replace(",", "").isdigit():
-                    s = s[:-2]
-                return s
+                    def _clean_text(s):
+                        if s is None:
+                            return None
+                        try:
+                            if pd.isna(s):
+                                return None
+                        except Exception:
+                            pass
+                        s = str(s).strip().lstrip("'\"")
+                        if s == "" or s.lower() == "nan":
+                            return None
+                        if s.endswith(".0") and s[:-2].replace(".", "", 1).replace(",", "").isdigit():
+                            s = s[:-2]
+                        return s
 
-            def _stack_pos(val):
-                """Return PO value:
+                    def _stack_pos(val):
+                        """Return PO value:
                - Single PO       -> integer (real number, no triangle, no decimals)
                - Multiple POs    -> text, one PO per line (forced-text to avoid triangle)
             """
-                if val is None:
-                    return None
-                try:
-                    if pd.isna(val):
-                        return None
-                except Exception:
-                    pass
+                        if val is None:
+                            return None
+                        try:
+                            if pd.isna(val):
+                                return None
+                        except Exception:
+                            pass
 
-                s = str(val).strip().lstrip("'\"")
-                if s == "" or s.lower() == "nan":
-                    return None
+                        s = str(val).strip().lstrip("'\"")
+                        if s == "" or s.lower() == "nan":
+                            return None
 
-                parts = re.split(r"[,\;\|\n]+", s)
-                cleaned = []
-                for p in parts:
-                    p = p.strip().lstrip("'\"")
-                    if not p:
-                        continue
-                    if p.endswith(".0") and p[:-2].replace(".", "", 1).isdigit():
-                        p = p[:-2]
-                    cleaned.append(p)
-
-                if not cleaned:
-                    return None
-
-                # Single PO → store as integer (real number, no triangle, no float)
-                if len(cleaned) == 1:
-                    try:
-                        return int(cleaned[0])
-                    except ValueError:
-                        return cleaned[0]
-
-                # Multiple POs → stacked text with forced-text marker
-                return "'" + "\n".join(cleaned)
-
-            def _coerce_value(col, val):
-                if val is None:
-                    return None
-                try:
-                    if pd.isna(val):
-                        return None
-                except Exception:
-                    pass
-
-                if col in PO_COLUMNS:
-                    return _stack_pos(val)
-                if col in TEXT_COLUMNS:
-                    return _clean_text(val)
-
-                s = str(val).replace(",", "").strip()
-                if s == "" or s.lower() == "nan":
-                    return None
-                try:
-                    num = float(s)
-                except Exception:
-                    return None
-
-                if col in FLOAT_COLUMNS:
-                    return round(num, 2)
-                return int(round(num))
-
-            def _clean_sheet_df(df_part):
-                df_out = df_part[report_columns].copy()
-                for col in df_out.columns:
-                    df_out[col] = df_out[col].apply(lambda v: _coerce_value(col, v))
-                return df_out
-
-            def _build_ordered_materials(program_name):
-                if program_name not in google_sheets:
-                    return []
-                prog_df = google_sheets[program_name]
-                if prog_df.empty or 'Material Description' not in prog_df.columns:
-                    return []
-                subcats = PROGRAM_HIERARCHY.get(program_name, {}).get("subcategories", [])
-                ordered = []
-                current_sub = None
-                for mat in prog_df['Material Description'].dropna().tolist():
-                    mat_str = str(mat).strip()
-                    if mat_str in subcats:
-                        current_sub = mat_str
-                    else:
-                        ordered.append((current_sub, mat_str))
-                return ordered
-
-            SUBCAT_PALETTE = [
-                "1F4E78", "2E75B6", "7030A0", "C00000",
-                "BF8F00", "375623", "833C00", "203864",
-            ]
-
-            TITLE_FILL  = PatternFill("solid", fgColor="1A5276")
-            HEADER_FILL = PatternFill("solid", fgColor="2E75B6")
-            BAND_FILL   = PatternFill("solid", fgColor="F2F7FB")
-
-            TITLE_FONT  = Font(name="Times New Roman", size=14, bold=True, color="FFFFFF")
-            HEADER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
-            SUBCAT_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
-            DATA_FONT   = Font(name="Times New Roman", size=12, color="1F2A38")
-
-            thin = Side(border_style="thin", color="B8C6D6")
-            BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-            LEFT_WRAP_TOP = Alignment(horizontal="left", vertical="top", wrap_text=True)
-
-            def _branch_header_text(name):
-                if name not in BRANCH_COLUMNS:
-                    return name
-                parts = name.rsplit(" ", 1)
-                if len(parts) == 2:
-                    return parts[0] + "\n" + parts[1]
-                return name
-
-            # ------------------------------------------------------------------
-            # 4) Build {sheet_name: rows}
-            # ------------------------------------------------------------------
-            sheets_to_write = {}
-
-            def _build_sheet_rows(program_name, filtered_df):
-                ordered_mats = _build_ordered_materials(program_name)
-                if not ordered_mats:
-                    clean = _clean_sheet_df(filtered_df)
-                    return [("header", None)] + [("data", r) for _, r in clean.iterrows()]
-                clean_df = _clean_sheet_df(filtered_df)
-                clean_df = clean_df.set_index('Material Description', drop=False)
-                rows = [("header", None)]
-                current_sub_emitted = None
-                for subcat, material in ordered_mats:
-                    if material not in clean_df.index:
-                        continue
-                    if subcat and subcat != current_sub_emitted:
-                        rows.append(("subcategory", subcat))
-                        current_sub_emitted = subcat
-                    matches = clean_df.loc[[material]]
-                    if isinstance(matches, pd.DataFrame):
-                        for _, r in matches.iterrows():
-                            rows.append(("data", r))
-                    else:
-                        rows.append(("data", matches))
-                return rows
-
-            if show_all_programs or len(selected_programs_list) == 0:
-                ordered_programs = list(PROGRAM_ORDER_LIST) + [
-                    p for p in google_sheets.keys() if p not in PROGRAM_ORDER_LIST
-                ]
-                for prog_name in ordered_programs:
-                    if prog_name not in google_sheets:
-                        continue
-                    prog_sheet_df = google_sheets[prog_name]
-                    if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
-                        continue
-                    prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
-                    prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
-                    prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
-                    if prog_filtered.empty:
-                        continue
-                    sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
-
-            elif len(selected_programs_list) == 1:
-                prog_name = selected_programs_list[0]
-                sheet_label = prog_name
-                if subcategory_filter != "All":
-                    sheet_label = f"{prog_name} - {subcategory_filter}"
-                if prog_name in google_sheets:
-                    sheets_to_write[sheet_label] = _build_sheet_rows(prog_name, df_filtered)
-                else:
-                    clean = _clean_sheet_df(df_filtered)
-                    sheets_to_write[sheet_label] = [("header", None)] + [("data", r) for _, r in clean.iterrows()]
-
-            else:
-                for prog_name in selected_programs_list:
-                    if prog_name not in google_sheets:
-                        continue
-                    prog_sheet_df = google_sheets[prog_name]
-                    if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
-                        continue
-                    prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
-                    prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
-                    prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
-                    if prog_filtered.empty:
-                        continue
-                    sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
-
-            # ------------------------------------------------------------------
-            # 5) Descriptive file label
-            # ------------------------------------------------------------------
-            if show_all_programs or len(selected_programs_list) == 0:
-                file_label = "All Programs"
-            elif len(selected_programs_list) == 1:
-                file_label = selected_programs_list[0]
-                if subcategory_filter != "All":
-                    file_label = f"{file_label} - {subcategory_filter}"
-            elif len(selected_programs_list) == 2:
-                file_label = f"{selected_programs_list[0]} and {selected_programs_list[1]}"
-            else:
-                file_label = ", ".join(selected_programs_list[:-1]) + f" and {selected_programs_list[-1]}"
-
-            safe_file_label = re.sub(r'[\[\]:\*\?/\\]', '', file_label).strip()
-            safe_file_label = re.sub(r'\s+', ' ', safe_file_label)
-
-            file_name = (
-                f"{safe_file_label} Medicines Monthly National and Pipeline Stock Status Report "
-            f"{datetime.now().strftime('%Y%m%d')}.xlsx"
-            )
-
-            # ------------------------------------------------------------------
-            # 6) Compute column widths
-            # ------------------------------------------------------------------
-            def _compute_col_widths(sheets_map):
-                widths = {}
-                for col in report_columns:
-                    if col in FIXED_WIDTHS:
-                        widths[col] = FIXED_WIDTHS[col]
-                        continue
-                    if col == 'Material Description':
-                        widths[col] = MD_WIDTH
-                        continue
-                    if col in PO_COLUMNS:
-                        widths[col] = 14
-                        continue
-                    if col in BRANCH_COLUMNS:
-                        widths[col] = 14
-                        continue
-                    if col in FLOAT_COLUMNS:
-                        widths[col] = 12
-                        continue
-
-                    header_len = len(str(col))
-                    max_val_len = 0
-                    for _sheet, rows in sheets_map.items():
-                        for rt, payload in rows:
-                            if rt != "data":
+                        parts = re.split(r"[,\;\|\n]+", s)
+                        cleaned = []
+                        for p in parts:
+                            p = p.strip().lstrip("'\"")
+                            if not p:
                                 continue
-                            v = payload[col] if col in payload.index else None
-                            if v is None:
-                                continue
+                            if p.endswith(".0") and p[:-2].replace(".", "", 1).isdigit():
+                                p = p[:-2]
+                            cleaned.append(p)
+
+                        if not cleaned:
+                            return None
+
+                        # Single PO → store as integer (real number, no triangle, no float)
+                        if len(cleaned) == 1:
                             try:
-                                if pd.isna(v):
-                                    continue
-                            except Exception:
-                                pass
-                            s = str(v)
-                            if s.strip() == "":
-                                continue
-                            for line in s.split("\n"):
-                                max_val_len = max(max_val_len, len(line))
+                                return int(cleaned[0])
+                            except ValueError:
+                                return cleaned[0]
 
-                    w = max(header_len, max_val_len) + 2
-                    widths[col] = min(max(w, 10), 30)
+                        # Multiple POs → stacked text with forced-text marker
+                        return "'" + "\n".join(cleaned)
 
-                return widths
+                    def _coerce_value(col, val):
+                        if val is None:
+                            return None
+                        try:
+                            if pd.isna(val):
+                                return None
+                        except Exception:
+                            pass
 
-            COL_WIDTHS = _compute_col_widths(sheets_to_write)
+                        if col in PO_COLUMNS:
+                            return _stack_pos(val)
+                        if col in TEXT_COLUMNS:
+                            return _clean_text(val)
 
-            # ------------------------------------------------------------------
-            # 7) Write workbook
-            # ------------------------------------------------------------------
-            if not sheets_to_write:
-                st.warning("⚠️ No data available to generate the report. Please adjust your filters.")
-            else:
-                output = BytesIO()
-                try:
-                    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                        pd.DataFrame().to_excel(writer, sheet_name="__tmp__", index=False)
-                        del writer.book["__tmp__"]
+                        s = str(val).replace(",", "").strip()
+                        if s == "" or s.lower() == "nan":
+                            return None
+                        try:
+                            num = float(s)
+                        except Exception:
+                            return None
 
-                        used_names = set()
-                        n_cols = len(report_columns)
-                        last_col_letter = get_column_letter(n_cols)
+                        if col in FLOAT_COLUMNS:
+                            return round(num, 2)
+                        return int(round(num))
 
-                        col_formats = {}
-                        for col in report_columns:
-                            if col in PO_COLUMNS or col in TEXT_COLUMNS:
-                                col_formats[col] = "@"
-                            elif col in FLOAT_COLUMNS:
-                                col_formats[col] = "#,##0.00"
+                    def _clean_sheet_df(df_part):
+                        df_out = df_part[report_columns].copy()
+                        for col in df_out.columns:
+                            df_out[col] = df_out[col].apply(lambda v: _coerce_value(col, v))
+                        return df_out
+
+                    def _build_ordered_materials(program_name):
+                        if program_name not in google_sheets:
+                            return []
+                        prog_df = google_sheets[program_name]
+                        if prog_df.empty or 'Material Description' not in prog_df.columns:
+                            return []
+                        subcats = PROGRAM_HIERARCHY.get(program_name, {}).get("subcategories", [])
+                        ordered = []
+                        current_sub = None
+                        for mat in prog_df['Material Description'].dropna().tolist():
+                            mat_str = str(mat).strip()
+                            if mat_str in subcats:
+                                current_sub = mat_str
                             else:
-                                col_formats[col] = "#,##0"
+                                ordered.append((current_sub, mat_str))
+                        return ordered
 
-                        po_col_letters = [
-                            get_column_letter(report_columns.index(c) + 1)
-                            for c in report_columns if c in PO_COLUMNS
+                    SUBCAT_PALETTE = [
+                        "1F4E78", "2E75B6", "7030A0", "C00000",
+                        "BF8F00", "375623", "833C00", "203864",
+                    ]
+
+                    TITLE_FILL  = PatternFill("solid", fgColor="1A5276")
+                    HEADER_FILL = PatternFill("solid", fgColor="2E75B6")
+                    BAND_FILL   = PatternFill("solid", fgColor="F2F7FB")
+
+                    TITLE_FONT  = Font(name="Times New Roman", size=14, bold=True, color="FFFFFF")
+                    HEADER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+                    SUBCAT_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+                    DATA_FONT   = Font(name="Times New Roman", size=12, color="1F2A38")
+
+                    thin = Side(border_style="thin", color="B8C6D6")
+                    BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+                    LEFT_WRAP_TOP = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+                    def _branch_header_text(name):
+                        if name not in BRANCH_COLUMNS:
+                            return name
+                        parts = name.rsplit(" ", 1)
+                        if len(parts) == 2:
+                            return parts[0] + "\n" + parts[1]
+                        return name
+
+                    # ------------------------------------------------------------------
+                    # 4) Build {sheet_name: rows}
+                    # ------------------------------------------------------------------
+                    sheets_to_write = {}
+
+                    def _build_sheet_rows(program_name, filtered_df):
+                        ordered_mats = _build_ordered_materials(program_name)
+                        if not ordered_mats:
+                            clean = _clean_sheet_df(filtered_df)
+                            return [("header", None)] + [("data", r) for _, r in clean.iterrows()]
+                        clean_df = _clean_sheet_df(filtered_df)
+                        clean_df = clean_df.set_index('Material Description', drop=False)
+                        rows = [("header", None)]
+                        current_sub_emitted = None
+                        for subcat, material in ordered_mats:
+                            if material not in clean_df.index:
+                                continue
+                            if subcat and subcat != current_sub_emitted:
+                                rows.append(("subcategory", subcat))
+                                current_sub_emitted = subcat
+                            matches = clean_df.loc[[material]]
+                            if isinstance(matches, pd.DataFrame):
+                                for _, r in matches.iterrows():
+                                    rows.append(("data", r))
+                            else:
+                                rows.append(("data", matches))
+                        return rows
+
+                    if show_all_programs or len(selected_programs_list) == 0:
+                        ordered_programs = list(PROGRAM_ORDER_LIST) + [
+                            p for p in google_sheets.keys() if p not in PROGRAM_ORDER_LIST
                         ]
-                        md_col_letter = get_column_letter(report_columns.index('Material Description') + 1) \
-                            if 'Material Description' in report_columns else None
-                        md_col_width = COL_WIDTHS.get('Material Description', MD_WIDTH)
+                        for prog_name in ordered_programs:
+                            if prog_name not in google_sheets:
+                                continue
+                            prog_sheet_df = google_sheets[prog_name]
+                            if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
+                                continue
+                            prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
+                            prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
+                            prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
+                            if prog_filtered.empty:
+                                continue
+                            sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
 
-                        for sheet_name, rows in sheets_to_write.items():
-                            safe_name = re.sub(r'[\[\]:\*\?/\\]', '_', str(sheet_name)).strip()
-                            safe_name = safe_name[:31] if safe_name else "Sheet"
-                            base_name = safe_name
-                            i = 1
-                            while safe_name in used_names:
-                                suffix = f"_{i}"
-                                safe_name = base_name[:31 - len(suffix)] + suffix
-                                i += 1
-                            used_names.add(safe_name)
+                    elif len(selected_programs_list) == 1:
+                        prog_name = selected_programs_list[0]
+                        sheet_label = prog_name
+                        if subcategory_filter != "All":
+                            sheet_label = f"{prog_name} - {subcategory_filter}"
+                        if prog_name in google_sheets:
+                            sheets_to_write[sheet_label] = _build_sheet_rows(prog_name, df_filtered)
+                        else:
+                            clean = _clean_sheet_df(df_filtered)
+                            sheets_to_write[sheet_label] = [("header", None)] + [("data", r) for _, r in clean.iterrows()]
 
-                            ws = writer.book.create_sheet(title=safe_name)
+                    else:
+                        for prog_name in selected_programs_list:
+                            if prog_name not in google_sheets:
+                                continue
+                            prog_sheet_df = google_sheets[prog_name]
+                            if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
+                                continue
+                            prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
+                            prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
+                            prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
+                            if prog_filtered.empty:
+                                continue
+                            sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
 
-                            # ---------- Row 1: Title ----------
-                            ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
-                            tcell = ws.cell(
-                                row=1, column=1,
-                                value=f"{sheet_name.upper()} — Medicines Monthly National and Pipeline Stock Status Report"
-                            )
-                            tcell.font = TITLE_FONT
-                            tcell.fill = TITLE_FILL
-                            tcell.alignment = LEFT_WRAP_TOP
-                            ws.row_dimensions[1].height = 30
+                    # ------------------------------------------------------------------
+                    # 5) Descriptive file label
+                    # ------------------------------------------------------------------
+                    if show_all_programs or len(selected_programs_list) == 0:
+                        file_label = "All Programs"
+                    elif len(selected_programs_list) == 1:
+                        file_label = selected_programs_list[0]
+                        if subcategory_filter != "All":
+                            file_label = f"{file_label} - {subcategory_filter}"
+                    elif len(selected_programs_list) == 2:
+                        file_label = f"{selected_programs_list[0]} and {selected_programs_list[1]}"
+                    else:
+                        file_label = ", ".join(selected_programs_list[:-1]) + f" and {selected_programs_list[-1]}"
 
-                            # ---------- Row 2: Column header ----------
-                            header_row_idx = 2
-                            for c_idx, col_name in enumerate(report_columns, start=1):
-                                display_name = _branch_header_text(col_name)
-                                cell = ws.cell(row=header_row_idx, column=c_idx, value=display_name)
-                                cell.font = HEADER_FONT
-                                cell.fill = HEADER_FILL
-                                cell.alignment = Alignment(
-                                    horizontal="left",
-                                    vertical="top",
-                                    wrap_text=True,
-                                    shrink_to_fit=False,
-                                )
-                                cell.border = BORDER
-                            ws.row_dimensions[header_row_idx].height = 50
+                    safe_file_label = re.sub(r'[\[\]:\*\?/\\]', '', file_label).strip()
+                    safe_file_label = re.sub(r'\s+', ' ', safe_file_label)
 
-                            # ---------- Rows 3+: Data ----------
-                            current_row = header_row_idx + 1
-                            data_band_index = 0
-                            subcat_color_idx = 0
+                    file_name = (
+                        f"{safe_file_label} Medicines Monthly National and Pipeline Stock Status Report "
+                    f"{datetime.now().strftime('%Y%m%d')}.xlsx"
+                    )
 
-                            for row_type, payload in rows:
-                                if row_type == "header":
-                                    continue
+                    # ------------------------------------------------------------------
+                    # 6) Compute column widths
+                    # ------------------------------------------------------------------
+                    def _compute_col_widths(sheets_map):
+                        widths = {}
+                        for col in report_columns:
+                            if col in FIXED_WIDTHS:
+                                widths[col] = FIXED_WIDTHS[col]
+                                continue
+                            if col == 'Material Description':
+                                widths[col] = MD_WIDTH
+                                continue
+                            if col in PO_COLUMNS:
+                                widths[col] = 14
+                                continue
+                            if col in BRANCH_COLUMNS:
+                                widths[col] = 14
+                                continue
+                            if col in FLOAT_COLUMNS:
+                                widths[col] = 12
+                                continue
 
-                                if row_type == "subcategory":
-                                    ws.merge_cells(start_row=current_row, start_column=1,
-                                                   end_row=current_row, end_column=n_cols)
-                                    cell = ws.cell(row=current_row, column=1, value=f"▶  {payload}")
-                                    color = SUBCAT_PALETTE[subcat_color_idx % len(SUBCAT_PALETTE)]
-                                    subcat_color_idx += 1
-                                    cell.fill = PatternFill("solid", fgColor=color)
-                                    cell.font = SUBCAT_FONT
-                                    cell.alignment = Alignment(horizontal="left", vertical="top",
-                                                               indent=1, wrap_text=False)
-                                    cell.border = BORDER
-                                    for c_idx in range(2, n_cols + 1):
-                                        ws.cell(row=current_row, column=c_idx).border = BORDER
-                                    ws.row_dimensions[current_row].height = 22
-                                    current_row += 1
-                                    data_band_index = 0
-                                    continue
-
-                                if row_type == "data":
-                                    r = payload
-                                    band_fill = BAND_FILL if data_band_index % 2 == 1 else None
-
-                                    # ---- estimate lines for each column ----
-                                    md_lines = 1
-                                    other_max_lines = 1
-                                    for col_name in report_columns:
-                                        val = r[col_name] if col_name in r.index else None
-                                        if val is None:
+                            header_len = len(str(col))
+                            max_val_len = 0
+                            for _sheet, rows in sheets_map.items():
+                                for rt, payload in rows:
+                                    if rt != "data":
+                                        continue
+                                    v = payload[col] if col in payload.index else None
+                                    if v is None:
+                                        continue
+                                    try:
+                                        if pd.isna(v):
                                             continue
-                                        try:
-                                            if pd.isna(val):
-                                                continue
-                                        except Exception:
-                                            pass
-                                        text = str(val)
-                                        if text.strip() == "":
-                                            continue
-                                        cw = COL_WIDTHS.get(col_name, 18)
-                                        total_lines = 0
-                                        for part in text.split("\n"):
-                                            total_lines += max(1, -(-len(part) // max(1, cw)))
-                                        if col_name == 'Material Description':
-                                            md_lines = max(md_lines, total_lines)
-                                        else:
-                                            other_max_lines = max(other_max_lines, total_lines)
+                                    except Exception:
+                                        pass
+                                    s = str(v)
+                                    if s.strip() == "":
+                                        continue
+                                    for line in s.split("\n"):
+                                        max_val_len = max(max_val_len, len(line))
 
-                                    estimated_lines = max(md_lines, other_max_lines)
-                                    needed_height = max(32, estimated_lines * 18)
+                            w = max(header_len, max_val_len) + 2
+                            widths[col] = min(max(w, 10), 30)
 
+                        return widths
+
+                    COL_WIDTHS = _compute_col_widths(sheets_to_write)
+
+                    # ------------------------------------------------------------------
+                    # 7) Write workbook
+                    # ------------------------------------------------------------------
+                    if not sheets_to_write:
+                        st.warning("⚠️ No data available to generate the report. Please adjust your filters.")
+                    else:
+                        output = BytesIO()
+                        try:
+                            with pd.ExcelWriter(output, engine='openpyxl') as writer:
+                                pd.DataFrame().to_excel(writer, sheet_name="__tmp__", index=False)
+                                del writer.book["__tmp__"]
+
+                                used_names = set()
+                                n_cols = len(report_columns)
+                                last_col_letter = get_column_letter(n_cols)
+
+                                col_formats = {}
+                                for col in report_columns:
+                                    if col in PO_COLUMNS or col in TEXT_COLUMNS:
+                                        col_formats[col] = "@"
+                                    elif col in FLOAT_COLUMNS:
+                                        col_formats[col] = "#,##0.00"
+                                    else:
+                                        col_formats[col] = "#,##0"
+
+                                po_col_letters = [
+                                    get_column_letter(report_columns.index(c) + 1)
+                                    for c in report_columns if c in PO_COLUMNS
+                                ]
+                                md_col_letter = get_column_letter(report_columns.index('Material Description') + 1) \
+                                    if 'Material Description' in report_columns else None
+                                md_col_width = COL_WIDTHS.get('Material Description', MD_WIDTH)
+
+                                for sheet_name, rows in sheets_to_write.items():
+                                    safe_name = re.sub(r'[\[\]:\*\?/\\]', '_', str(sheet_name)).strip()
+                                    safe_name = safe_name[:31] if safe_name else "Sheet"
+                                    base_name = safe_name
+                                    i = 1
+                                    while safe_name in used_names:
+                                        suffix = f"_{i}"
+                                        safe_name = base_name[:31 - len(suffix)] + suffix
+                                        i += 1
+                                    used_names.add(safe_name)
+
+                                    ws = writer.book.create_sheet(title=safe_name)
+
+                                    # ---------- Row 1: Title ----------
+                                    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
+                                    tcell = ws.cell(
+                                        row=1, column=1,
+                                        value=f"{sheet_name.upper()} — Medicines Monthly National and Pipeline Stock Status Report"
+                                    )
+                                    tcell.font = TITLE_FONT
+                                    tcell.fill = TITLE_FILL
+                                    tcell.alignment = LEFT_WRAP_TOP
+                                    ws.row_dimensions[1].height = 30
+
+                                    # ---------- Row 2: Column header ----------
+                                    header_row_idx = 2
                                     for c_idx, col_name in enumerate(report_columns, start=1):
-                                        val = r[col_name] if col_name in r.index else None
-                                        cell = ws.cell(row=current_row, column=c_idx)
-
-                                        is_blank = False
-                                        if val is None:
-                                            is_blank = True
-                                        else:
-                                            try:
-                                                if pd.isna(val):
-                                                    is_blank = True
-                                            except Exception:
-                                                pass
-                                            if isinstance(val, str) and val.strip() == "":
-                                                is_blank = True
-
-                                        if not is_blank:
-                                            if col_name in PO_COLUMNS:
-                                                # int → real number, no triangle, no decimals
-                                                # '…' string → forced text (multi-PO stacked)
-                                                if isinstance(val, str) and val.startswith("'"):
-                                                    cell.value = val
-                                                    cell.number_format = "@"
-                                                elif isinstance(val, (int, float)):
-                                                    cell.value = int(val)
-                                                    cell.number_format = "0"
-                                                else:
-                                                    cell.value = str(val)
-                                                    cell.number_format = "@"
-                                            elif col_name in TEXT_COLUMNS:
-                                                cell.value = str(val)
-                                                cell.data_type = "s"
-                                                cell.number_format = "@"
-                                            else:
-                                                cell.value = val
-                                                cell.number_format = col_formats.get(col_name, "General")
-
-                                        cell.font = DATA_FONT
-                                        cell.alignment = LEFT_WRAP_TOP
-                                        cell.border = BORDER
-                                        if band_fill:
-                                            cell.fill = band_fill
-
-                                    # Force Material Description's own wrap height
-                                    if md_col_letter is not None:
-                                        md_text = r['Material Description'] if 'Material Description' in r.index else None
-                                        if md_text is not None:
-                                            try:
-                                                md_is_na = pd.isna(md_text)
-                                            except Exception:
-                                                md_is_na = False
-                                            if not md_is_na and str(md_text).strip() != "":
-                                                s = str(md_text)
-                                                md_lines_needed = 0
-                                                for part in s.split("\n"):
-                                                    md_lines_needed += max(1, -(-len(part) // max(1, md_col_width)))
-                                                md_min_height = max(32, md_lines_needed * 18)
-                                                needed_height = max(needed_height, md_min_height)
-
-                                    ws.row_dimensions[current_row].height = needed_height
-                                    data_band_index += 1
-                                    current_row += 1
-
-                            # ---------- Freeze + AutoFilter ----------
-                            ws.freeze_panes = ws.cell(row=header_row_idx + 1, column=1)
-                            ws.auto_filter.ref = f"A{header_row_idx}:{last_col_letter}{current_row - 1}"
-
-                            # ---------- Kill green triangles on PO columns (SAFE) ----------
-                            last_data_row = current_row - 1
-                            try:
-                                if _HAS_IGNORED_ERRORS and hasattr(ws, "ignored_errors"):
-                                    for col_letter in po_col_letters:
-                                        rng = f"{col_letter}{header_row_idx + 1}:{col_letter}{last_data_row}"
-                                        ws.ignored_errors.append(
-                                            IgnoredError(
-                                                sqref=rng,
-                                                numberStoredAsText=True,
-                                                formula=False,
-                                                emptyCellReference=False,
-                                                listDataValidation=False,
-                                                calculatedColumn=False,
-                                                twoDigitTextYear=False,
-                                                unlockedFormula=False,
-                                                evalError=False,
-                                            )
+                                        display_name = _branch_header_text(col_name)
+                                        cell = ws.cell(row=header_row_idx, column=c_idx, value=display_name)
+                                        cell.font = HEADER_FONT
+                                        cell.fill = HEADER_FILL
+                                        cell.alignment = Alignment(
+                                            horizontal="left",
+                                            vertical="top",
+                                            wrap_text=True,
+                                            shrink_to_fit=False,
                                         )
-                            except Exception:
-                                pass
+                                        cell.border = BORDER
+                                    ws.row_dimensions[header_row_idx].height = 50
 
-                            # ---------- Column widths + hide branch columns ----------
-                            for c_idx, col_name in enumerate(report_columns, start=1):
-                                letter = get_column_letter(c_idx)
-                                width = COL_WIDTHS.get(col_name, 18)
-                                ws.column_dimensions[letter].width = width
+                                    # ---------- Rows 3+: Data ----------
+                                    current_row = header_row_idx + 1
+                                    data_band_index = 0
+                                    subcat_color_idx = 0
 
-                                if col_name in BRANCH_COLUMNS:
-                                    ws.column_dimensions[letter].hidden = True
+                                    for row_type, payload in rows:
+                                        if row_type == "header":
+                                            continue
 
-                    output.seek(0)
+                                        if row_type == "subcategory":
+                                            ws.merge_cells(start_row=current_row, start_column=1,
+                                                           end_row=current_row, end_column=n_cols)
+                                            cell = ws.cell(row=current_row, column=1, value=f"▶  {payload}")
+                                            color = SUBCAT_PALETTE[subcat_color_idx % len(SUBCAT_PALETTE)]
+                                            subcat_color_idx += 1
+                                            cell.fill = PatternFill("solid", fgColor=color)
+                                            cell.font = SUBCAT_FONT
+                                            cell.alignment = Alignment(horizontal="left", vertical="top",
+                                                                       indent=1, wrap_text=False)
+                                            cell.border = BORDER
+                                            for c_idx in range(2, n_cols + 1):
+                                                ws.cell(row=current_row, column=c_idx).border = BORDER
+                                            ws.row_dimensions[current_row].height = 22
+                                            current_row += 1
+                                            data_band_index = 0
+                                            continue
 
-                    # ------------------------------------------------------------------
-                    # 8) Download button
-                    # ------------------------------------------------------------------
-                    n_sheets = len(sheets_to_write)
+                                        if row_type == "data":
+                                            r = payload
+                                            band_fill = BAND_FILL if data_band_index % 2 == 1 else None
 
-                    st.download_button(
-                        label=f"📊 Download {program_display} Monthly National and Pipeline Stock Status Report (Excel)",
-                        data=output,
-                        file_name=file_name,
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        use_container_width=True,
-                        type="primary",
-                        key="download_monthly_report_excel"
-                    )
-                    st.caption(
-                        f"Report includes columns from Material Description to TMOS "
-                    f"({len(report_columns)} columns) — {n_sheets} sheet(s), fully formatted with "
-                    f"colorful headings, subcategory separators, frozen header, autofilter, "
-                    f"wrapped text, stacked PO numbers, hidden branch columns and banded rows."
-                    )
+                                            # ---- estimate lines for each column ----
+                                            md_lines = 1
+                                            other_max_lines = 1
+                                            for col_name in report_columns:
+                                                val = r[col_name] if col_name in r.index else None
+                                                if val is None:
+                                                    continue
+                                                try:
+                                                    if pd.isna(val):
+                                                        continue
+                                                except Exception:
+                                                    pass
+                                                text = str(val)
+                                                if text.strip() == "":
+                                                    continue
+                                                cw = COL_WIDTHS.get(col_name, 18)
+                                                total_lines = 0
+                                                for part in text.split("\n"):
+                                                    total_lines += max(1, -(-len(part) // max(1, cw)))
+                                                if col_name == 'Material Description':
+                                                    md_lines = max(md_lines, total_lines)
+                                                else:
+                                                    other_max_lines = max(other_max_lines, total_lines)
 
-                except Exception as excel_error:
-                    st.error(f"❌ Error creating Excel file: {excel_error}")
-                    st.info("Please check the data and try again. No CSV fallback will be produced.")
+                                            estimated_lines = max(md_lines, other_max_lines)
+                                            needed_height = max(32, estimated_lines * 18)
+
+                                            for c_idx, col_name in enumerate(report_columns, start=1):
+                                                val = r[col_name] if col_name in r.index else None
+                                                cell = ws.cell(row=current_row, column=c_idx)
+
+                                                is_blank = False
+                                                if val is None:
+                                                    is_blank = True
+                                                else:
+                                                    try:
+                                                        if pd.isna(val):
+                                                            is_blank = True
+                                                    except Exception:
+                                                        pass
+                                                    if isinstance(val, str) and val.strip() == "":
+                                                        is_blank = True
+
+                                                if not is_blank:
+                                                    if col_name in PO_COLUMNS:
+                                                        # int → real number, no triangle, no decimals
+                                                        # '…' string → forced text (multi-PO stacked)
+                                                        if isinstance(val, str) and val.startswith("'"):
+                                                            cell.value = val
+                                                            cell.number_format = "@"
+                                                        elif isinstance(val, (int, float)):
+                                                            cell.value = int(val)
+                                                            cell.number_format = "0"
+                                                        else:
+                                                            cell.value = str(val)
+                                                            cell.number_format = "@"
+                                                    elif col_name in TEXT_COLUMNS:
+                                                        cell.value = str(val)
+                                                        cell.data_type = "s"
+                                                        cell.number_format = "@"
+                                                    else:
+                                                        cell.value = val
+                                                        cell.number_format = col_formats.get(col_name, "General")
+
+                                                cell.font = DATA_FONT
+                                                cell.alignment = LEFT_WRAP_TOP
+                                                cell.border = BORDER
+                                                if band_fill:
+                                                    cell.fill = band_fill
+
+                                            # Force Material Description's own wrap height
+                                            if md_col_letter is not None:
+                                                md_text = r['Material Description'] if 'Material Description' in r.index else None
+                                                if md_text is not None:
+                                                    try:
+                                                        md_is_na = pd.isna(md_text)
+                                                    except Exception:
+                                                        md_is_na = False
+                                                    if not md_is_na and str(md_text).strip() != "":
+                                                        s = str(md_text)
+                                                        md_lines_needed = 0
+                                                        for part in s.split("\n"):
+                                                            md_lines_needed += max(1, -(-len(part) // max(1, md_col_width)))
+                                                        md_min_height = max(32, md_lines_needed * 18)
+                                                        needed_height = max(needed_height, md_min_height)
+
+                                            ws.row_dimensions[current_row].height = needed_height
+                                            data_band_index += 1
+                                            current_row += 1
+
+                                    # ---------- Freeze + AutoFilter ----------
+                                    ws.freeze_panes = ws.cell(row=header_row_idx + 1, column=1)
+                                    ws.auto_filter.ref = f"A{header_row_idx}:{last_col_letter}{current_row - 1}"
+
+                                    # ---------- Kill green triangles on PO columns (SAFE) ----------
+                                    last_data_row = current_row - 1
+                                    try:
+                                        if _HAS_IGNORED_ERRORS and hasattr(ws, "ignored_errors"):
+                                            for col_letter in po_col_letters:
+                                                rng = f"{col_letter}{header_row_idx + 1}:{col_letter}{last_data_row}"
+                                                ws.ignored_errors.append(
+                                                    IgnoredError(
+                                                        sqref=rng,
+                                                        numberStoredAsText=True,
+                                                        formula=False,
+                                                        emptyCellReference=False,
+                                                        listDataValidation=False,
+                                                        calculatedColumn=False,
+                                                        twoDigitTextYear=False,
+                                                        unlockedFormula=False,
+                                                        evalError=False,
+                                                    )
+                                                )
+                                    except Exception:
+                                        pass
+
+                                    # ---------- Column widths + hide branch columns ----------
+                                    for c_idx, col_name in enumerate(report_columns, start=1):
+                                        letter = get_column_letter(c_idx)
+                                        width = COL_WIDTHS.get(col_name, 18)
+                                        ws.column_dimensions[letter].width = width
+
+                                        if col_name in BRANCH_COLUMNS:
+                                            ws.column_dimensions[letter].hidden = True
+
+                            output.seek(0)
+
+                            # ------------------------------------------------------------------
+                            # 8) Download button
+                            # ------------------------------------------------------------------
+                            n_sheets = len(sheets_to_write)
+
+                            st.session_state["_rep_cache"] = {
+                                "sig": _rep_sig, "bytes": output.getvalue(), "name": file_name,
+                                "label": f"📊 Download {program_display} Monthly National and Pipeline Stock Status Report (Excel)",
+                                "caption": f"Report includes columns from Material Description to TMOS ({len(report_columns)} columns) — {n_sheets} sheet(s), fully formatted with colorful headings, subcategory separators, frozen header, autofilter, wrapped text, stacked PO numbers, hidden branch columns and banded rows."
+                            }
+
+                        except Exception as excel_error:
+                            st.error(f"❌ Error creating Excel file: {excel_error}")
+                            st.info("Please check the data and try again. No CSV fallback will be produced.")
+
+            _rep = st.session_state.get("_rep_cache")
+            if _rep and _rep.get("sig") == _rep_sig:
+                st.download_button(label=_rep["label"], data=_rep["bytes"], file_name=_rep["name"],
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                   use_container_width=True, type="primary", key="download_monthly_report_excel")
+                st.caption(_rep["caption"])
+            elif _rep:
+                st.info("Filters changed since the last report — click “Prepare Excel report” to refresh it.")
 
             # ============================================
             # 📈 NSOH HISTORICAL TREND SECTION - INSIDE TAB 1 ONLY
