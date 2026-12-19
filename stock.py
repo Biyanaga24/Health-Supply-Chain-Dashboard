@@ -3792,7 +3792,7 @@ with _SB:
             st.warning(notif)
 
 _title_slot = st.container()
-_FILTER_PAGES = ("Dashboard", "Inbound", "Outbound")
+_FILTER_PAGES = ("Dashboard", "Stock Status Report", "Inbound", "Outbound")
 _filters_visible = st.session_state.get('nav_page', 'Dashboard') in _FILTER_PAGES
 _sb_flt = _SB.container()   # filters live in the sidebar, right above Navigation
 _fc = [_sb_flt] * 5 if _filters_visible else None
@@ -4328,9 +4328,8 @@ _is_admin = st.session_state['user']['role'] == 'admin'
 
 # Full nav tree definition
 _FULL_NAV_TREE = {
-    "Dashboard": [
-        "📊 Dashboard", "📋 Stock Status Report"
-    ],
+    "Dashboard": [],
+    "Stock Status Report": [],
     "Inbound": [
         "💡 Decision Briefs", "📋 Procurement Lead Time", "🚚 New Deliveries",
         "📊 Program Comparison", "📅 Report Scheduling"
@@ -4354,7 +4353,8 @@ def _get_allowed_nav_tree():
         return dict(_FULL_NAV_TREE)
     # Map main_tab_access values to NAV_TREE keys (old values still work)
     _TAB_MAP = {
-        "Dashboard":           ["Dashboard"],
+        "Dashboard":           ["Dashboard", "Stock Status Report"],
+        "Stock Status Report": ["Stock Status Report"],
         "Executive Summary":   ["Dashboard"],
         "Inbound":             ["Inbound"],
         "Outbound":            ["Outbound"],
@@ -4372,7 +4372,7 @@ if _is_admin:
     USER_PAGES.append("Admin Panel")
 
 if st.session_state.get('nav_page') not in NAV_TREE and st.session_state.get('nav_page') not in USER_PAGES:
-    st.session_state.nav_page = "Dashboard"
+    st.session_state.nav_page = "Stock Status Report"   # default landing page
 if 'nav_sub' not in st.session_state:
     st.session_state.nav_sub = {}
 if 'nav_token' not in st.session_state:
@@ -5320,7 +5320,7 @@ else:
         program_display = f"{selected_programs_list[0]} - {subcategory_filter}"
 
     # Header (title only; filters + display settings sit right below it)
-    if page == "Dashboard":
+    if page in ("Dashboard", "Stock Status Report"):
 
         with _title_slot:
             st.markdown("""
@@ -5373,8 +5373,9 @@ else:
     tab_dash = tab1 = tab3 = tab4 = tab6 = tab7 = _NO_TAB
     aa_tab1 = aa_tab2 = aa_tab4 = aa_tab5 = aa_tab6 = aa_tab9 = _NO_TAB
     if page == "Dashboard":
-        _apply_nav_target("Dashboard", 2, "tabs")
-        tab_dash, tab1 = _tabs_for("Dashboard")
+        tab_dash = st.container()
+    elif page == "Stock Status Report":
+        tab1 = st.container()
     elif page == "Inbound":
         _apply_nav_target("Inbound", 5, "tabs")
         tab3, tab6, tab7, aa_tab5, aa_tab9 = _tabs_for("Inbound")
@@ -9988,7 +9989,7 @@ if page in ("Inbound", "Outbound"):
 
 # Download Filtered Data
 # ---------------------------------------------------
-if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns and page in ("Dashboard", "Inbound", "Outbound"):
+if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns and page in ("Dashboard", "Stock Status Report", "Inbound", "Outbound"):
     st.divider()
     st.download_button(label="📥 Download Full Data (Excel)", data=display_df_filtered.pipe(_xl), 
                       file_name=f"full_stock_dashboard_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx", 
