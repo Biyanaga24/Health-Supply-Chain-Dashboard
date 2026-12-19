@@ -3792,13 +3792,39 @@ with _SB:
             st.warning(notif)
 
 _title_slot = st.container()
+_sel_slot = st.container(key="sel_panel")   # 🎯 Selection sits between the title and the page content
 _FILTER_PAGES = ("Dashboard", "Stock Status Report", "Inbound", "Outbound")
 _filters_visible = st.session_state.get('nav_page', 'Dashboard') in _FILTER_PAGES
-_sb_flt = _SB.container()   # filters live in the sidebar, right above Navigation
-_fc = [_sb_flt] * 5 if _filters_visible else None
+_fc = None
 if _filters_visible:
+    with _sel_slot:
+        st.markdown("""
+        <style>
+        div.st-key-sel_panel {
+            background: linear-gradient(180deg, #f4f9fd 0%, #eaf3fa 100%);
+            border: 1px solid #c5dcee; border-radius: 14px;
+            padding: 0 0 12px 0; margin: 4px 0 16px 0; overflow: hidden;
+            box-shadow: 0 4px 16px rgba(26, 82, 118, 0.12);
+        }
+        div.st-key-sel_panel > div[data-testid="stVerticalBlock"] { gap: 0.4rem; }
+        div.st-key-sel_panel div[data-testid="stHorizontalBlock"] { padding: 0 16px; gap: 14px; }
+        div.st-key-sel_panel label p { font-weight: 700 !important; color: #1a5276 !important; font-size: 14px !important; }
+        .sel-banner {
+            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+            width: 100%; box-sizing: border-box; padding: 14px 24px; margin: 0 0 6px 0;
+            background: linear-gradient(90deg, #11998e 0%, #1a5276 55%, #2e86c1 100%); color: #fff;
+        }
+        .sel-banner .sel-title { font-size: 22px; font-weight: 800; letter-spacing: 1.5px;
+            font-family: 'Times New Roman', Times, serif; text-transform: uppercase; }
+        .sel-banner .sel-sub { font-size: 13px; opacity: .92; }
+        </style>
+        <div class="sel-banner">
+            <span class="sel-title">🎯 Selection</span>
+            <span class="sel-sub">Programs · Material Description · Stock Status · Risk Type · Display Settings</span>
+        </div>
+        """, unsafe_allow_html=True)
+        _fc = list(st.columns([2.2, 2.2, 1.6, 1.8, 1.6]))   # 0 programs, 1 material, 2 status, 3 risk, 4 display
     with _fc[4]:
-        st.markdown("#### 🎯 Selection")
         _vm_opts = ["Table View", "Card View", "📱 Mobile View"]
         _vm_idx = {"table": 0, "card": 1, "mobile": 2}.get(st.session_state.view_mode, 0)
         view_mode = st.selectbox("🎨 Display Settings", _vm_opts, index=_vm_idx)
@@ -5319,7 +5345,7 @@ else:
     if subcategory_filter != "All" and len(selected_programs_list) == 1:
         program_display = f"{selected_programs_list[0]} - {subcategory_filter}"
 
-    # Header (title only; filters + display settings sit right below it)
+    # Header (title; the 🎯 Selection panel sits right below it)
 
     with _title_slot:
         st.markdown("""
