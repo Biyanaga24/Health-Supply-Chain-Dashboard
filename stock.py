@@ -5320,52 +5320,47 @@ else:
         program_display = f"{selected_programs_list[0]} - {subcategory_filter}"
 
     # Header (title only; filters + display settings sit right below it)
-    if page in ("Dashboard", "Stock Status Report"):
 
-        with _title_slot:
-            st.markdown("""
-        <style>
-            .sm-app-header {
-                background: linear-gradient(135deg, #1a5276 0%, #2e86c1 50%, #1a5276 100%);
-                padding: 20px 30px;
-                border-radius: 12px;
-                margin-bottom: 20px;
-                color: white;
-                box-shadow: 0 4px 20px rgba(26, 82, 118, 0.3);
-                border: 2px solid rgba(255,255,255,0.1);
-            }
-            .sm-app-header h1.sm-app-title {
-                margin: 0 !important;
-                padding: 0 !important;
-                font-weight: 700;
-                color: #ffffff !important;
-                font-family: 'Times New Roman', Times, serif !important;
-                font-size: 2.2rem !important;
-                line-height: 1.2;
-                display: inline-block;
-                animation: smTitleFloat 3.5s ease-in-out infinite,
-                           smTitleGlow 3.5s ease-in-out infinite;
-            }
-            @keyframes smTitleFloat {
-                0%, 100% { transform: translateY(0); }
-                50%      { transform: translateY(-3px); }
-            }
-            @keyframes smTitleGlow {
-                0%, 100% { text-shadow: 0 0 4px rgba(255,255,255,0.20); }
-                50%      { text-shadow: 0 0 14px rgba(255,255,255,0.65); }
-            }
-            @media (prefers-reduced-motion: reduce) {
-                .sm-app-header h1.sm-app-title { animation: none; }
-            }
-        </style>
-        <div class="sm-app-header">
-            <h1 class="sm-app-title">📦 STOCK MANAGEMENT TOOL</h1>
-        </div>
-        """, unsafe_allow_html=True)
-
-    else:
-        with _title_slot:
-            st.markdown(f"<h1 style='font-size: 32px; font-weight: bold; font-family: Times New Roman;' class='gradient-text'>{'📥 Inbound' if page == 'Inbound' else '📤 Outbound'}</h1>", unsafe_allow_html=True)
+    with _title_slot:
+        st.markdown("""
+    <style>
+        .sm-app-header {
+            background: linear-gradient(135deg, #1a5276 0%, #2e86c1 50%, #1a5276 100%);
+            padding: 20px 30px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            color: white;
+            box-shadow: 0 4px 20px rgba(26, 82, 118, 0.3);
+            border: 2px solid rgba(255,255,255,0.1);
+        }
+        .sm-app-header h1.sm-app-title {
+            margin: 0 !important;
+            padding: 0 !important;
+            font-weight: 700;
+            color: #ffffff !important;
+            font-family: 'Times New Roman', Times, serif !important;
+            font-size: 2.2rem !important;
+            line-height: 1.2;
+            display: inline-block;
+            animation: smTitleFloat 3.5s ease-in-out infinite,
+                       smTitleGlow 3.5s ease-in-out infinite;
+        }
+        @keyframes smTitleFloat {
+            0%, 100% { transform: translateY(0); }
+            50%      { transform: translateY(-3px); }
+        }
+        @keyframes smTitleGlow {
+            0%, 100% { text-shadow: 0 0 4px rgba(255,255,255,0.20); }
+            50%      { text-shadow: 0 0 14px rgba(255,255,255,0.65); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .sm-app-header h1.sm-app-title { animation: none; }
+        }
+    </style>
+    <div class="sm-app-header">
+        <h1 class="sm-app-title">📦 STOCK MANAGEMENT TOOL</h1>
+    </div>
+    """, unsafe_allow_html=True)
     st.markdown("---")
 
 
