@@ -5410,9 +5410,10 @@ else:
             div.st-key-quick_bar button {
                 background: transparent !important; border: none !important; box-shadow: none !important;
                 border-bottom: 3px solid transparent !important; border-radius: 0 !important;
-                padding: 10px 20px !important; min-height: 0 !important; transform: none !important; }
+                padding: 10px 6px !important; min-height: 0 !important; transform: none !important; width: 100% !important; }
             div.st-key-quick_bar button p { font-size: 18px !important; font-weight: 700 !important;
-                font-family: 'Times New Roman', sans-serif !important; color: inherit !important; white-space: nowrap; }
+                font-family: 'Times New Roman', sans-serif !important; color: inherit !important; white-space: normal !important; text-align: center !important; overflow: visible !important; text-overflow: clip !important; }
+            div.st-key-quick_bar button > div { justify-content: center !important; width: 100% !important; overflow: visible !important; }
             div.st-key-quick_bar button:hover { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important; }
             div.st-key-quick_bar button:hover p { color: #ffffff !important; }
             div.st-key-quick_bar button[kind="primary"],
@@ -5424,7 +5425,7 @@ else:
             div.st-key-quick_bar button[data-testid="stBaseButton-primary"]:hover p { color: #ffffff !important; }
             </style>
             """, unsafe_allow_html=True)
-            for _qcol, (_ql, _qp, _qi) in zip(st.columns([1.25, 2.1, 1.9, 1.7, 1.7] + [1.0]), _QUICK):
+            for _qcol, (_ql, _qp, _qi) in zip(st.columns(len(_QUICK), gap="small"), _QUICK):
                 _q_active = (page == _qp) and (_qi is None or st.session_state.nav_sub.get(_qp, 0) == _qi)
                 with _qcol:
                     if st.button(_ql, key=f"quick_{_qp}_{_qi}", use_container_width=True,
