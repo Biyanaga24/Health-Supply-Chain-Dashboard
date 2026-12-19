@@ -3804,7 +3804,7 @@ with _SB:
 
 _title_slot = st.container()
 _sel_slot = st.container(key="sel_panel")   # 🎯 Selection sits between the title and the page content
-_quick_slot = st.container()                  # quick-access buttons for the most used sections
+_quick_slot = st.container(key="quick_bar")                  # quick-access buttons for the most used sections
 _FILTER_PAGES = ("Dashboard", "Stock Status Report", "Inbound", "Outbound")
 _filters_visible = st.session_state.get('nav_page', 'Dashboard') in _FILTER_PAGES
 _fc = None
@@ -5405,15 +5405,23 @@ else:
         with _quick_slot:
             st.markdown("""
             <style>
-            div[class*="st-key-quick_"] button { font-weight: 700 !important; border-radius: 10px !important; }
-            div[class*="st-key-quick_"] button[kind="primary"],
-            div[class*="st-key-quick_"] button[data-testid="stBaseButton-primary"] {
-                background-color: #27ae60 !important; border-color: #27ae60 !important; color: #ffffff !important; }
-            div[class*="st-key-quick_"] button[kind="primary"] p,
-            div[class*="st-key-quick_"] button[data-testid="stBaseButton-primary"] p { color: #ffffff !important; }
+            div.st-key-quick_bar { border-bottom: 1px solid rgba(128,128,128,.35); margin: -0.4rem 0 0.6rem 0; }
+            div.st-key-quick_bar div[data-testid="stHorizontalBlock"] { gap: 0.2rem; }
+            div.st-key-quick_bar button {
+                background: transparent !important; border: none !important; box-shadow: none !important;
+                border-bottom: 3px solid transparent !important; border-radius: 0 !important;
+                padding: 0.5rem 0.6rem !important; min-height: 0 !important; }
+            div.st-key-quick_bar button p { font-size: 16px !important; font-weight: 500 !important; color: inherit !important; }
+            div.st-key-quick_bar button:hover { color: #c8374a !important; background: transparent !important; }
+            div.st-key-quick_bar button:hover p { color: #c8374a !important; }
+            div.st-key-quick_bar button[kind="primary"],
+            div.st-key-quick_bar button[data-testid="stBaseButton-primary"] {
+                border-bottom: 3px solid #c8374a !important; }
+            div.st-key-quick_bar button[kind="primary"] p,
+            div.st-key-quick_bar button[data-testid="stBaseButton-primary"] p { color: #c8374a !important; }
             </style>
             """, unsafe_allow_html=True)
-            for _qcol, (_ql, _qp, _qi) in zip(st.columns(len(_QUICK)), _QUICK):
+            for _qcol, (_ql, _qp, _qi) in zip(st.columns([1.2, 1.9, 1.7, 1.5, 1.5] + [3.2]), _QUICK):
                 _q_active = (page == _qp) and (_qi is None or st.session_state.nav_sub.get(_qp, 0) == _qi)
                 with _qcol:
                     if st.button(_ql, key=f"quick_{_qp}_{_qi}", use_container_width=True,
