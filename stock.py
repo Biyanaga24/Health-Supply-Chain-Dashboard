@@ -4627,6 +4627,15 @@ if not st.session_state.get("_unified_shell"):   # Profile/Admin/Logout live in 
         st.session_state['auth'] = False
         st.session_state['user'] = None
         st.rerun()
+elif _is_admin:
+    # Unified shell is active: make sure admins still get an Admin Panel entry
+    _SB.markdown("#### 🛠️ Admin")
+    if _SB.button(f"{_USER_ICONS['Admin Panel']}  Admin Panel", key="nav_user_Admin_Panel",
+                  use_container_width=True,
+                  type="primary" if page == "Admin Panel" else "secondary"):
+        _go_nav("Admin Panel")
+        st.session_state.nav_close_sb = True
+        st.rerun()
 
 if st.session_state.get('view_mode') == "mobile":
     st.markdown('''<style>
