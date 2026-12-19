@@ -4348,12 +4348,12 @@ _FULL_NAV_TREE = {
     "Dashboard": [],
     "Stock Status Report": [],
     "Inbound": [
-        "💡 Decision Briefs", "📋 Procurement Lead Time", "🚚 New Deliveries",
-        "📊 Program Comparison", "📅 Report Scheduling"
+        "Decision Briefs", "Procurement Lead Time", "New Deliveries",
+        "Program Comparison", "Report Scheduling"
     ],
     "Outbound": [
-        "📍 Hubs Distribution", "🔄 Redistribution", "⏰ Expiry Notifications",
-        "🏆 Branch Ranking", "🗺️ Regional Map"
+        "Hubs Distribution", "Redistribution", "Expiry Notifications",
+        "Branch Ranking", "Regional Map"
     ],
     "Issue Data": [],
 }
