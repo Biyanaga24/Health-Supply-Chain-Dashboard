@@ -4348,12 +4348,12 @@ _FULL_NAV_TREE = {
     "Dashboard": [],
     "Stock Status Report": [],
     "Inbound": [
-        "Decision Briefs", "Procurement Lead Time", "New Deliveries",
-        "Program Comparison", "Report Scheduling"
+        "💡 Decision Briefs", "📋 Procurement Lead Time", "🚚 New Deliveries",
+        "📊 Program Comparison", "📅 Report Scheduling"
     ],
     "Outbound": [
-        "Hubs Distribution", "Redistribution", "Expiry Notifications",
-        "Branch Ranking", "Regional Map"
+        "📍 Hubs Distribution", "🔄 Redistribution", "⏰ Expiry Notifications",
+        "🏆 Branch Ranking", "🗺️ Regional Map"
     ],
     "Issue Data": [],
 }
@@ -4424,6 +4424,12 @@ section[data-testid="stSidebar"] div[class*="st-key-nav_"] button p {
     text-align: left !important;
     width: 100%;
     margin: 0 !important;
+}
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button [data-testid="stMarkdownContainer"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button [data-testid="stMarkdownContainer"] p {
+    display: flex !important; justify-content: flex-start !important; align-items: center !important;
+    text-align: left !important; width: 100% !important;
 }
 section[data-testid="stSidebar"] div[class*="st-key-nav_"] button:hover {
     transform: translateX(3px) !important;
