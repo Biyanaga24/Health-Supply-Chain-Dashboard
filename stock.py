@@ -5749,9 +5749,34 @@ with tab_dash:
                                                 for x, lo_, hi_ in zip(mos_df['NMOS'], _lo_c, _hi_c)]
 
                         split_size = 10
-                        for i in range(0, len(mos_df), split_size):
-                            df_chunk = mos_df.iloc[i:i + split_size].copy()
-                            df_chunk = df_chunk.iloc[::-1].reset_index(drop=True)
+                        # One program selected -> one list (as before). Several programs -> grouped by program,
+                        # in the same order as the Program(s) selection, each sorted by NMOS.
+                        _multi_prog = len(selected_programs_list) > 1
+                        if _multi_prog:
+                            _prog_of_mat = {}
+                            for _pn in selected_programs_list:
+                                _pdf = (google_sheets or {}).get(_pn)
+                                if _pdf is None or 'Material Description' not in _pdf.columns:
+                                    continue
+                                for _m in _pdf['Material Description'].astype(str).str.strip():
+                                    _prog_of_mat.setdefault(_m, _pn)
+                            _mkeys = mos_df['Material Description'].astype(str).str.strip().map(_prog_of_mat)
+                            _groups = [(_pn, mos_df[_mkeys == _pn]) for _pn in selected_programs_list]
+                            if _mkeys.isna().any():
+                                _groups.append(("Other", mos_df[_mkeys.isna()]))
+                            _groups = [(_gl, _gd) for _gl, _gd in _groups if not _gd.empty]
+                        else:
+                            _groups = [(program_display, mos_df)]
+                        _chunks = []
+                        for _glabel, _gdf in _groups:
+                            for i in range(0, len(_gdf), split_size):
+                                _c = _gdf.iloc[i:i + split_size].copy().iloc[::-1].reset_index(drop=True)
+                                _chunks.append((_glabel, _c, i + 1, i + len(_c)))
+                        _prev_group = None
+                        for _glabel, df_chunk, original_start, original_end in _chunks:
+                            if _multi_prog and _glabel != _prev_group:
+                                st.markdown(f"#### 📦 {_glabel}")
+                            _prev_group = _glabel
                             fig = go.Figure()
                             fig.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['NMOS'], name='NMOS', orientation='h', marker=dict(color=df_chunk['NMOS_color']), text=df_chunk['NMOS'].apply(lambda x: f"{x:.1f}" if pd.notna(x) else ""), textposition='inside', textfont_size=12, hovertemplate='NMOS: %{x:.1f} months<extra></extra>'))
 
@@ -5763,9 +5788,7 @@ with tab_dash:
                             if 'TMOS' in df_chunk.columns:
                                 fig.add_trace(go.Scatter(y=df_chunk['Material_split'], x=df_chunk['TMOS'], mode='text', text=df_chunk['TMOS'].apply(lambda x: f"TMOS: {x:.2f}" if x > 0 else ""), textposition='middle right', showlegend=False, textfont_size=12))
 
-                            original_start = i + 1
-                            original_end = i + len(df_chunk)
-                            chart_title = f'{program_display} Stock Status - National and Pipeline (Medicines {original_start}-{original_end})'
+                            chart_title = f'{_glabel} Stock Status - National and Pipeline (Medicines {original_start}-{original_end})'
                             fig.update_layout(barmode='stack', title=chart_title, xaxis_title='Months of Stock', yaxis_title='Material Description', height=max(500, 35 * len(df_chunk)), showlegend=True, legend=dict(orientation="v", yanchor="bottom", y=1.02, xanchor="right", x=1), margin=dict(l=20, r=120, t=60, b=20))
                             st.plotly_chart(fig, use_container_width=True)
             except Exception as e:
