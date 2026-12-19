@@ -66,6 +66,15 @@ def _tab_open(tab):
         return True
 
 
+class _NoTab:
+    """Stand-in for a tab that is not on the current page: its content is never built."""
+    open = False
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+_NO_TAB = _NoTab()
+
+
 _TAB_JS = """
 (function(){
   var TOKEN = __TOKEN__, IDX = __IDX__, NEED = __NEED__, CLOSE = __CLOSE__, LABEL = __LABEL__;
@@ -605,7 +614,7 @@ div[data-testid="stPopoverBody"] { width: min(440px, 92vw) !important; max-heigh
 # ---------------------------------------------------
 _XL_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
-def _xl(df, sheet_name="Data"):
+def _xl_build(df, sheet_name="Data"):
     """Convert a DataFrame to styled .xlsx bytes for st.download_button."""
     from openpyxl.styles import Font as _F, PatternFill as _P, Alignment as _A
     d = df.copy()
@@ -632,6 +641,17 @@ def _xl(df, sheet_name="Data"):
             ws.auto_filter.ref = ws.dimensions
     out.seek(0)
     return out.getvalue()
+
+
+_xl_build_cached = st.cache_data(show_spinner=False, max_entries=48)(_xl_build)
+
+
+def _xl(df, sheet_name="Data"):
+    """Cached: the same table is not re-written to Excel on every rerun (search, tab switch, ...)."""
+    try:
+        return _xl_build_cached(df, sheet_name)
+    except Exception:
+        return _xl_build(df, sheet_name)
 
 
 # ---------------------------------------------------
@@ -3783,13 +3803,31 @@ with _SB:
             st.warning(notif)
 
 _title_slot = st.container()
-_FILTER_PAGES = ("Dashboard", "Advanced Analytics", "Executive Summary")
+_sel_slot = st.container(key="sel_panel")   # 🎯 Selection sits between the title and the page content
+_quick_slot = st.container(key="quick_bar")                  # quick-access buttons for the most used sections
+_FILTER_PAGES = ("Dashboard", "Stock Status Report", "Inbound", "Outbound")
 _filters_visible = st.session_state.get('nav_page', 'Dashboard') in _FILTER_PAGES
-_sb_flt = _SB.container()   # filters live in the sidebar, right above Navigation
-_fc = [_sb_flt] * 5 if _filters_visible else None
+_fc = None
 if _filters_visible:
+    with _sel_slot:
+        st.markdown("""
+        <style>
+        div.st-key-sel_panel {
+            background: linear-gradient(180deg, #f4f9fd 0%, #eaf3fa 100%);
+            border: 1px solid #c5dcee; border-radius: 14px;
+            padding: 12px 0 8px 0; margin: -0.7rem 0 10px 0; overflow: hidden;
+            box-shadow: 0 4px 16px rgba(26, 82, 118, 0.12);
+        }
+        div.st-key-sel_panel > div[data-testid="stVerticalBlock"] { gap: 0.4rem; }
+        /* zero-height helper frames (JS injectors) must not add a flex gap */
+        div[data-testid="stElementContainer"]:has(> iframe[height="0"]),
+        div[data-testid="stElementContainer"]:has(iframe[height="0"]) { position: absolute; width: 0; height: 0; margin: 0; overflow: hidden; }
+        div.st-key-sel_panel div[data-testid="stHorizontalBlock"] { padding: 0 16px; gap: 14px; }
+        div.st-key-sel_panel label p { font-weight: 700 !important; color: #1a5276 !important; font-size: 14px !important; }
+        </style>
+        """, unsafe_allow_html=True)
+        _fc = list(st.columns([2.2, 2.2, 1.6, 1.8, 1.6]))   # 0 programs, 1 material, 2 status, 3 risk, 4 display
     with _fc[4]:
-        st.markdown("#### 🎯 Selection")
         _vm_opts = ["Table View", "Card View", "📱 Mobile View"]
         _vm_idx = {"table": 0, "card": 1, "mobile": 2}.get(st.session_state.view_mode, 0)
         view_mode = st.selectbox("🎨 Display Settings", _vm_opts, index=_vm_idx)
@@ -4319,17 +4357,15 @@ _is_admin = st.session_state['user']['role'] == 'admin'
 
 # Full nav tree definition
 _FULL_NAV_TREE = {
-    "Dashboard": [
-        "📋 Stock Status Table", "📈 KPIs & Analytics", "💡 Decision Briefs",
-        "📍 Hubs Distribution", "📋 Procurement Lead Time", "🚚 New Deliveries"
+    "Dashboard": [],
+    "Stock Status Report": [],
+    "Inbound": [
+        "💡 Decision Briefs", "📋 Procurement Lead Time", "🚚 New Deliveries",
+        "📊 Program Comparison", "📅 Report Scheduling"
     ],
-    "Advanced Analytics": [
-        "🏆 Branch Ranking", "🔄 Redistribution", "📧 Critical Alerts", "⏰ Expiry Notifications",
-        "📊 Program Comparison", "🗺️ Regional Map", "📅 Report Scheduling"
-    ],
-    "Executive Summary": [
-        "🎯 Performance Metrics", "📊 Stock Status", "⚠️ Risk Summary",
-        "📍 Hubs Distribution", "🏆 Branch Ranking", "📊 Program Performance"
+    "Outbound": [
+        "📍 Hubs Distribution", "🔄 Redistribution", "⏰ Expiry Notifications",
+        "🏆 Branch Ranking", "🗺️ Regional Map"
     ],
     "Issue Data": [],
 }
@@ -4344,20 +4380,19 @@ def _get_allowed_nav_tree():
     allowed = [t.strip() for t in raw.split(',') if t.strip()]
     if not allowed or 'All' in allowed:
         return dict(_FULL_NAV_TREE)
-    # Map main_tab_access values to NAV_TREE keys
+    # Map main_tab_access values to NAV_TREE keys (old values still work)
     _TAB_MAP = {
-        "Dashboard":           "Dashboard",
-        "Advanced Analytics":  "Advanced Analytics",
-        "Upload":              "Upload Data",
-        "Executive Summary":   "Executive Summary",
-        "Issue Data":          "Issue Data",
+        "Dashboard":           ["Dashboard", "Stock Status Report"],
+        "Stock Status Report": ["Stock Status Report"],
+        "Executive Summary":   ["Dashboard"],
+        "Inbound":             ["Inbound"],
+        "Outbound":            ["Outbound"],
+        "Advanced Analytics":  ["Inbound", "Outbound"],
+        "Issue Data":          ["Issue Data"],
+        "Upload":              ["Upload Data"],
     }
-    return {
-        nav_key: subs
-        for tab_name, nav_key in _TAB_MAP.items()
-        if tab_name in allowed and nav_key in _FULL_NAV_TREE
-        for subs in [_FULL_NAV_TREE[nav_key]]
-    }
+    keys = {k for name in allowed for k in _TAB_MAP.get(name, [])}
+    return {k: v for k, v in _FULL_NAV_TREE.items() if k in keys}
 
 NAV_TREE = _get_allowed_nav_tree()
 # Profile / Admin Panel live in the "Users Control" group next to Logout
@@ -4366,7 +4401,7 @@ if _is_admin:
     USER_PAGES.append("Admin Panel")
 
 if st.session_state.get('nav_page') not in NAV_TREE and st.session_state.get('nav_page') not in USER_PAGES:
-    st.session_state.nav_page = "Dashboard"
+    st.session_state.nav_page = "Stock Status Report"   # default landing page
 if 'nav_sub' not in st.session_state:
     st.session_state.nav_sub = {}
 if 'nav_token' not in st.session_state:
@@ -4401,6 +4436,12 @@ section[data-testid="stSidebar"] div[class*="st-key-nav_"] button p {
     text-align: left !important;
     width: 100%;
     margin: 0 !important;
+}
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button,
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button [data-testid="stMarkdownContainer"],
+section[data-testid="stSidebar"] div[class*="st-key-nav_"] button [data-testid="stMarkdownContainer"] p {
+    display: flex !important; justify-content: flex-start !important; align-items: center !important;
+    text-align: left !important; width: 100% !important;
 }
 section[data-testid="stSidebar"] div[class*="st-key-nav_"] button:hover {
     transform: translateX(3px) !important;
@@ -4446,7 +4487,6 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.35rem;
 </style>
 """, unsafe_allow_html=True)
 
-_SB.markdown("---")
 _SB.markdown("#### Navigation")
 for _pg, _subs in NAV_TREE.items():
     _active = (st.session_state.nav_page == _pg)
@@ -5298,1101 +5338,6 @@ elif page == "Issue Data":
     )
 
     st.stop()
-elif page == "Advanced Analytics":
-    # ===================================================
-    # ADVANCED ANALYTICS PAGE (Condensed for length)
-    # ===================================================
-    st.markdown("<h1 style='font-size: 32px; font-weight: bold; font-family: Times New Roman;' class='gradient-text'>Advanced Analytics Dashboard</h1>", unsafe_allow_html=True)
-
-    # Section selector (linked to the sidebar) - only the selected section is rendered
-    _apply_nav_target("Advanced Analytics", 7, "tabs")
-    aa_tab1, aa_tab2, aa_tab3, aa_tab4, aa_tab5, aa_tab6, aa_tab9 = _tabs_for("Advanced Analytics")
-
-    # ========== TAB 1: Branch Ranking ==========
-    with aa_tab1:
-        if _tab_open(aa_tab1):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Branch Ranking</h3>", unsafe_allow_html=True)
-            st.caption("Availability = materials with HMOS ≥ 0.5 (at least 2 weeks of stock)")
-            st.caption("Ranking based on: Availability Score (0-4) + Avg HMOS Score (0-2) + Stock-out Score (0-3) = Max 9 points")
-
-            if branch_amc_data is not None and not branch_amc_data.empty:
-                branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
-                amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
-                rankings = []
-
-                for amc_branch in amc_branch_cols:
-                    if amc_branch == 'Material Description':
-                        continue
-
-                    stock_col = None
-                    for bc in branch_stock_cols:
-                        if amc_branch == bc:
-                            stock_col = bc
-                            break
-
-                    if stock_col:
-                        try:
-                            merged = pd.merge(
-                                df[['Material Description', stock_col]], 
-                                branch_amc_data[['Material Description', amc_branch]], 
-                                on='Material Description', 
-                                how='inner'
-                            )
-
-                            if not merged.empty:
-                                stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
-                                amc_values = pd.to_numeric(merged[amc_branch + '_y'], errors='coerce').fillna(1)
-                                amc_values = amc_values.replace(0, 1)
-                                branch_hmos = (stock_values / amc_values).values
-
-                                Availability_count = np.sum(branch_hmos >= 0.5)
-                                total_materials = len(branch_hmos)
-                                Availability_pct = (Availability_count / total_materials * 100) if total_materials > 0 else 0
-                                valid_hmos = branch_hmos[branch_hmos > 0]
-                                avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
-                                stock_out_materials = total_materials - Availability_count
-
-                                # Scoring System
-                                if Availability_pct == 100:
-                                    Availability_points = 4
-                                elif Availability_pct >= 85:
-                                    Availability_points = 3
-                                elif Availability_pct >= 75:
-                                    Availability_points = 2
-                                elif Availability_pct >= 55:
-                                    Availability_points = 1
-                                else:
-                                    Availability_points = 0
-
-                                if 2 <= avg_hmos <= 4:
-                                    hmos_points = 2
-                                elif (1 <= avg_hmos < 2) or (4 < avg_hmos <= 6):
-                                    hmos_points = 1
-                                else:
-                                    hmos_points = 0
-
-                                if stock_out_materials <= 10:
-                                    stockout_points = 3
-                                elif stock_out_materials <= 20:
-                                    stockout_points = 2
-                                else:
-                                    stockout_points = 0
-
-                                total_score = Availability_points + hmos_points + stockout_points
-
-                                if total_score >= 8:
-                                    rating = "🏆 EXCELLENT"
-                                elif total_score >= 6:
-                                    rating = "✅ GOOD"
-                                elif total_score >= 4:
-                                    rating = "⚠️ AVERAGE"
-                                elif total_score >= 2:
-                                    rating = "📉 BELOW AVERAGE"
-                                else:
-                                    rating = "🔴 CRITICAL"
-
-                                rankings.append({
-                                    'Branch': amc_branch,
-                                    'Availability %': round(Availability_pct, 1),
-                                    'Availability Points': Availability_points,
-                                    'Avg HMOS': round(avg_hmos, 2),
-                                    'HMOS Points': hmos_points,
-                                    'Stock-outs': stock_out_materials,
-                                    'Stock-out Points': stockout_points,
-                                    'Total Score': total_score,
-                                    'Rating': rating,
-                                    'Total Materials': total_materials
-                                })
-                        except Exception:
-                            continue
-
-                if rankings:
-                    rankings_df = pd.DataFrame(rankings).sort_values('Total Score', ascending=False)
-                    rankings_df['Rank'] = range(1, len(rankings_df) + 1)
-
-                    col1, col2 = st.columns(2)
-                    with col1:
-                        st.metric("🏆 Top Branch", rankings_df.iloc[0]['Branch'])
-                        st.metric("📊 Best Score", f"{rankings_df.iloc[0]['Total Score']}/9 points")
-                    with col2:
-                        st.metric("📉 Bottom Branch", rankings_df.iloc[-1]['Branch'])
-                        st.metric("⚠️ Worst Score", f"{rankings_df.iloc[-1]['Total Score']}/9 points")
-
-                    st.markdown("---")
-
-                    st.dataframe(
-                        rankings_df[['Rank', 'Branch', 'Availability %', 'Availability Points', 
-                                    'Avg HMOS', 'HMOS Points', 'Stock-outs', 
-                                    'Stock-out Points', 'Total Score', 'Rating']],
-                        use_container_width=True,
-                        hide_index=True
-                    )
-
-                    fig = px.bar(rankings_df, x='Branch', y='Total Score', color='Total Score',
-                                color_continuous_scale='RdYlGn', title='Branch Performance Scores (Max 9 points)',
-                                text='Total Score', range_y=[0, 9])
-                    fig.add_hline(y=6, line_dash="dash", line_color="green", annotation_text="Good (6+)")
-                    fig.add_hline(y=3, line_dash="dash", line_color="red", annotation_text="Poor (<3)")
-                    fig.update_traces(textposition='outside')
-                    fig.update_layout(height=500, xaxis_tickangle=-45)
-                    st.plotly_chart(fig, use_container_width=True)
-
-                    with st.expander("📖 Scoring System Explanation", expanded=False):
-                        st.markdown("""
-                    **Branch Ranking Scoring System (Max 9 points)**
-
-                    **1. Availability Points (0-4)**
-                    - 100% = 4 points | 85-99% = 3 points | 75-84% = 2 points | 55-74% = 1 point | <55% = 0 points
-
-                    **2. Avg HMOS Points (0-2)**
-                    - 2-4 months = 2 points | 1-2 or 4-6 months = 1 point | Otherwise = 0 points
-
-                    **3. Stock-out Points (0-3)**
-                    - 0-10 stock-outs = 3 points | 10-20 stock-outs = 2 points | >20 stock-outs = 0 points
-                    """)
-
-                    st.download_button("📥 Download Branch Ranking Data (Excel)", 
-                                      data=rankings_df.pipe(_xl),
-                                      file_name=f"branch_ranking_{datetime.now().strftime('%Y%m%d')}.xlsx",
-                                      mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
-                else:
-                    st.info("No branch data available for ranking")
-            else:
-                st.info("Branch AMC data not available")
-
-    # ========== TAB 2: Redistribution Recommendations ==========
-    with aa_tab2:
-        if _tab_open(aa_tab2):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Stock Redistribution Recommendations</h3>", unsafe_allow_html=True)
-            st.info("""
-        **Redistribution Criteria:**
-        - Trigger: Expiry Risk **OR** Understock (National NMOS < 6) **OR** Branch HMOS > 8
-        - Source Branch: HMOS > 8
-        - Target Branch: HMOS < 0.5
-        - Target HMOS after transfer: 5 months
-        """)
-
-            if branch_amc_data is not None and not branch_amc_data.empty:
-                branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
-                amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
-                recommendations = []
-
-                df_aligned = df.set_index('Material Description')
-                amc_aligned = branch_amc_data.set_index('Material Description')
-                common_materials = df_aligned.index.intersection(amc_aligned.index)
-
-                for material in list(common_materials):
-                    material_row = df[df['Material Description'] == material]
-                    if material_row.empty:
-                        continue
-
-                    has_expiry_risk = material_row.iloc[0].get('Has Expiry Risk', False)
-                    national_nmos = material_row.iloc[0].get('NMOS', 10)
-                    if pd.isna(national_nmos):
-                        national_nmos = 10
-
-                    is_understock = national_nmos < levels_for([material])[0][0]
-                    trigger = has_expiry_risk or is_understock
-
-                    if not trigger:
-                        continue
-
-                    branch_hmos = {}
-                    branch_stock = {}
-                    branch_amc_val = {}
-
-                    for amc_branch in amc_branch_cols:
-                        stock_col = None
-                        for bc in branch_stock_cols:
-                            if amc_branch == bc:
-                                stock_col = bc
-                                break
-
-                        if stock_col and stock_col in df_aligned.columns:
-                            try:
-                                stock = pd.to_numeric(df_aligned.loc[material, stock_col], errors='coerce')
-                                amc = pd.to_numeric(amc_aligned.loc[material, amc_branch], errors='coerce')
-                                if pd.isna(stock):
-                                    stock = 0
-                                if pd.isna(amc) or amc <= 0:
-                                    amc = 1
-                                hmos = stock / amc
-                                branch_hmos[amc_branch] = hmos
-                                branch_stock[amc_branch] = stock
-                                branch_amc_val[amc_branch] = amc
-                            except Exception:
-                                continue
-
-                    overstocked = [b for b, hmos in branch_hmos.items() if hmos > 8]
-                    understocked = [b for b, hmos in branch_hmos.items() if 0 < hmos < 0.5]
-
-                    for source in overstocked:
-                        for target in understocked:
-                            if source != target:
-                                excess = (branch_hmos[source] - 5) * branch_amc_val[source]
-                                deficit = (5 - branch_hmos[target]) * branch_amc_val[target]
-                                transfer_qty = min(max(0, excess), max(0, deficit))
-
-                                if transfer_qty > 0 and transfer_qty >= branch_amc_val[target]:
-                                    if has_expiry_risk and is_understock:
-                                        priority = "URGENT"
-                                    elif has_expiry_risk or is_understock:
-                                        priority = "HIGH"
-                                    else:
-                                        priority = "MEDIUM"
-
-                                    recommendations.append({
-                                        'Material': material,
-                                        'Trigger': ('Expiry Risk' if has_expiry_risk else '') + (' + Understock' if is_understock else ''),
-                                        'Source Branch': source,
-                                        'Target Branch': target,
-                                        'Source HMOS': round(branch_hmos[source], 2),
-                                        'Target HMOS': round(branch_hmos[target], 2),
-                                        'Recommended Transfer Qty': int(transfer_qty),
-                                        'Priority': priority
-                                    })
-
-                if recommendations:
-                    st.dataframe(pd.DataFrame(recommendations), use_container_width=True, hide_index=True)
-                    total_qty = sum(r['Recommended Transfer Qty'] for r in recommendations)
-                    col1, col2, col3 = st.columns(3)
-                    with col1:
-                        st.metric("🔄 Total Transfer Opportunities", len(recommendations))
-                    with col2:
-                        st.metric("📦 Total Recommended Transfer", f"{int(total_qty):,} units")
-                    with col3:
-                        urgent = len([r for r in recommendations if r['Priority'] == 'URGENT'])
-                        st.metric("⚠️ Urgent Transfers", urgent)
-                    st.download_button("📥 Download Redistribution Plan", 
-                                      pd.DataFrame(recommendations).pipe(_xl), 
-                                      "redistribution_plan.xlsx")
-                else:
-                    st.success("✅ No redistribution opportunities identified.")
-            else:
-                st.info("Branch AMC data not available")
-
-    # ========== TAB 3: Critical Alerts ==========
-    with aa_tab3:
-        if _tab_open(aa_tab3):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Critical Stock-Out Alerts</h3>", unsafe_allow_html=True)
-
-            critical_items = []
-            for idx, row in df_filtered.iterrows():
-                nmos = row.get('NMOS', 0)
-                if pd.notna(nmos) and nmos < 0.5:
-                    rec = get_stock_out_recommendation(row)
-                    critical_items.append({
-                        'Material': row['Material Description'],
-                        'NMOS': round(nmos, 2),
-                        'NSOH': row.get('NSOH', 0),
-                        'AMC': row.get('AMC', 0),
-                        'Stock Status': 'CRITICAL STOCK OUT',
-                        'Recommendation': rec
-                    })
-                elif pd.notna(nmos) and nmos < 1:
-                    rec = get_stock_out_recommendation(row)
-                    critical_items.append({
-                        'Material': row['Material Description'],
-                        'NMOS': round(nmos, 2),
-                        'NSOH': row.get('NSOH', 0),
-                        'AMC': row.get('AMC', 0),
-                        'Stock Status': 'STOCK OUT',
-                        'Recommendation': rec
-                    })
-
-            if critical_items:
-                critical_df = pd.DataFrame(critical_items)
-                st.error(f"⚠️ {len(critical_items)} critical items requiring immediate attention!")
-                col1, col2 = st.columns(2)
-                with col1:
-                    critical_count = len([c for c in critical_items if c['Stock Status'] == 'CRITICAL STOCK OUT'])
-                    st.metric("🔴 Critical Stock-Outs", critical_count, delta="URGENT", delta_color="inverse")
-                with col2:
-                    stockout_count = len([c for c in critical_items if c['Stock Status'] == 'STOCK OUT'])
-                    st.metric("🟡 Stock Out", stockout_count)
-                st.dataframe(critical_df, use_container_width=True, hide_index=True)
-                if st.button("📧 Send Email Alerts (Simulated)"):
-                    st.success(f"✅ Email alert would be sent to supply chain team with {len(critical_items)} critical items")
-            else:
-                st.success("✅ No critical stock-outs detected. All materials have adequate stock levels!")
-
-    # ========== TAB 4: Expiry Notifications ==========
-    with aa_tab4:
-        if _tab_open(aa_tab4):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Expiring Stock Notifications</h3>", unsafe_allow_html=True)
-
-            notifications = []
-            current_date = datetime.now()
-
-            for idx, row in df_filtered.iterrows():
-                expiry_str = row.get('Expiry', '')
-                if pd.isna(expiry_str) or expiry_str == '':
-                    continue
-
-                amc = row.get('AMC', 0)
-                try:
-                    amc = float(amc) if pd.notna(amc) else 0
-                except:
-                    amc = 0
-
-                if amc <= 0:
-                    continue
-
-                pattern = r'(\d[\d,]*)\s*\(([A-Za-z]+)-(\d{4})\)'
-                matches = re.findall(pattern, str(expiry_str))
-                month_map = {'Jan':1, 'Feb':2, 'Mar':3, 'Apr':4, 'May':5, 'Jun':6,
-                            'Jul':7, 'Aug':8, 'Sep':9, 'Oct':10, 'Nov':11, 'Dec':12}
-
-                for qty_str, month, year in matches:
-                    try:
-                        qty = float(qty_str.replace(',', ''))
-                        month_num = month_map.get(month[:3], 1)
-                        expiry_date = datetime(int(year), month_num, 1)
-                        months_to_expiry = (expiry_date.year - current_date.year) * 12 + (expiry_date.month - current_date.month)
-                        months_of_stock_this_batch = qty / amc
-
-                        if months_of_stock_this_batch <= months_to_expiry:
-                            continue
-
-                        if months_to_expiry <= 3:
-                            priority = "🔴 CRITICAL"
-                        elif months_to_expiry <= 6:
-                            priority = "🟡 HIGH"
-                        elif months_to_expiry <= 12:
-                            priority = "🔵 MEDIUM"
-                        else:
-                            continue
-
-                        rec = get_expiry_risk_recommendation(row)
-
-                        notifications.append({
-                            'Material': row['Material Description'],
-                            'Priority': priority,
-                            'Message': f"{int(qty):,} units expiring in {months_to_expiry} month(s)",
-                            'Recommendation': rec,
-                            'Quantity': int(qty),
-                            'Expiry Date': expiry_date.strftime('%b-%Y'),
-                            'Months Left': months_to_expiry,
-                            'Months to Consume': round(months_of_stock_this_batch, 1)
-                        })
-                    except:
-                        continue
-
-            if notifications:
-                notif_df = pd.DataFrame(notifications).sort_values('Months Left')
-                st.warning(f"⚠️ {len(notifications)} items with expiring stock that cannot be fully consumed before expiry")
-
-                priority_counts = notif_df['Priority'].value_counts()
-                col1, col2, col3 = st.columns(3)
-                with col1:
-                    st.metric("🔴 Critical (≤3 months)", priority_counts.get("🔴 CRITICAL", 0))
-                with col2:
-                    st.metric("🟡 High (≤6 months)", priority_counts.get("🟡 HIGH", 0))
-                with col3:
-                    st.metric("🔵 Medium (≤12 months)", priority_counts.get("🔵 MEDIUM", 0))
-
-                st.dataframe(notif_df[['Material', 'Priority', 'Message', 'Recommendation', 'Quantity', 'Expiry Date', 'Months to Consume']], 
-                            use_container_width=True, hide_index=True)
-
-                if st.button("📢 Add to Dashboard Notifications"):
-                    for _, row in notif_df.head(5).iterrows():
-                        st.session_state.notifications.append(f"{row['Priority']}: {row['Material']} - {row['Message']}")
-                    st.success(f"Added {min(5, len(notifications))} notifications to sidebar")
-                    st.rerun()
-            else:
-                st.success("✅ No expiring stock detected. All expiring batches can be consumed before their expiry date!")
-
-    # ========== TAB 5: Program Comparison ==========
-    with aa_tab5:
-        if _tab_open(aa_tab5):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Program Performance Comparison</h3>", unsafe_allow_html=True)
-            st.caption("Ranking based on: Availability (100%=1), SAP (≥65%=1), Stock-out Rate (0%=1), Overstock Rate (0%=1), Avg NMOS (6-18 months; vaccines 4-10 = 1)")
-
-            if google_sheets and len(google_sheets) > 0:
-                program_metrics = []
-
-                for program_name, program_df in google_sheets.items():
-                    if program_df.empty:
-                        continue
-
-                    if 'Material Description' in program_df.columns and 'Material Description' in df.columns:
-                        merged = program_df[['Material Description']].merge(
-                            df[['Material Description', 'NMOS']], on='Material Description', how='left'
-                        )
-                        nmos_values = pd.to_numeric(merged['NMOS'], errors='coerce').dropna()
-
-                        if len(nmos_values) > 0:
-                            Availability = (nmos_values > 1).mean() * 100
-                            sap, overstock_rate = nmos_range_stats(merged)
-                            stock_out_rate = (nmos_values < 1).mean() * 100
-                            avg_nmos = nmos_values.mean()
-                        else:
-                            Availability = sap = stock_out_rate = overstock_rate = 0
-                            avg_nmos = 0
-
-                        program_metrics.append({
-                            'Program': program_name,
-                            'Availability (%)': round(Availability, 1),
-                            'SAP Achievement (%)': round(sap, 1),
-                            'Stock-out Rate (%)': round(stock_out_rate, 1),
-                            'Overstock Rate (%)': round(overstock_rate, 1),
-                            'Avg NMOS': round(avg_nmos, 2),
-                            'Total Materials': len(merged)
-                        })
-
-                if program_metrics:
-                    for item in program_metrics:
-                        composite_score = 0
-                        if item['Availability (%)'] == 100:
-                            composite_score += 1
-                        if item['SAP Achievement (%)'] >= 65:
-                            composite_score += 1
-                        if item['Stock-out Rate (%)'] == 0:
-                            composite_score += 1
-                        if item['Overstock Rate (%)'] == 0:
-                            composite_score += 1
-                        _lo_p, _hi_p = program_levels(item['Program'])
-                        if _lo_p <= item['Avg NMOS'] <= _hi_p:
-                            composite_score += 1
-                        item['Composite Score'] = composite_score
-
-                    comparison_df = pd.DataFrame(program_metrics).sort_values(['Composite Score', 'Availability (%)'], ascending=[False, False])
-                    comparison_df['Rank'] = range(1, len(comparison_df) + 1)
-                    comparison_df = comparison_df.drop(columns=['Composite Score'])
-
-                    top_program = comparison_df.iloc[0]['Program']
-                    top_Availability = comparison_df.iloc[0]['Availability (%)']
-                    bottom_program = comparison_df.iloc[-1]['Program']
-                    bottom_Availability = comparison_df.iloc[-1]['Availability (%)']
-
-                    col_left, col_right = st.columns(2)
-                    with col_left:
-                        st.markdown(f"""
-                    <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 15px; text-align: center;'>
-                        <div style='font-size: 32px;'>🏆</div>
-                        <div style='font-size: 18px; font-weight: bold; color: white;'>{top_program}</div>
-                        <div><span style='font-size: 24px; font-weight: bold; color: white;'>{top_Availability}%</span><span style='color: white;'> Availability</span></div>
-                    </div>
-                    """, unsafe_allow_html=True)
-                    with col_right:
-                        st.markdown(f"""
-                    <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 15px; text-align: center;'>
-                        <div style='font-size: 32px;'>📉</div>
-                        <div style='font-size: 18px; font-weight: bold; color: white;'>{bottom_program}</div>
-                        <div><span style='font-size: 24px; font-weight: bold; color: white;'>{bottom_Availability}%</span><span style='color: white;'> Availability</span></div>
-                    </div>
-                    """, unsafe_allow_html=True)
-
-                    st.dataframe(comparison_df, use_container_width=True, hide_index=True)
-
-                    fig = go.Figure()
-                    fig.add_trace(go.Bar(x=comparison_df['Program'], y=comparison_df['Availability (%)'], name='Availability (%)', text=comparison_df['Availability (%)'].apply(lambda x: f'{x}%'), textposition='outside', marker_color='skyblue'))
-                    fig.add_trace(go.Bar(x=comparison_df['Program'], y=comparison_df['SAP Achievement (%)'], name='SAP Achievement (%)', text=comparison_df['SAP Achievement (%)'].apply(lambda x: f'{x}%'), textposition='outside', marker_color='lightgreen'))
-                    fig.update_layout(title='Key Metrics Comparison', xaxis_title='Program', yaxis_title='Percentage (%)', barmode='group', height=500, xaxis_tickangle=-45)
-                    st.plotly_chart(fig, use_container_width=True)
-
-                    if len(comparison_df) >= 2:
-                        categories = ['Availability (%)', 'SAP Achievement (%)', 'Stock-out Rate (%)', 'Overstock Rate (%)']
-                        prog1 = comparison_df.iloc[0]
-                        prog2 = comparison_df.iloc[1]
-                        fig_radar = go.Figure()
-                        fig_radar.add_trace(go.Scatterpolar(r=[prog1[c] for c in categories], theta=categories, fill='toself', name=prog1['Program']))
-                        fig_radar.add_trace(go.Scatterpolar(r=[prog2[c] for c in categories], theta=categories, fill='toself', name=prog2['Program']))
-                        fig_radar.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 100])), showlegend=True, title="Top 2 Programs Comparison", height=500)
-                        st.plotly_chart(fig_radar, use_container_width=True)
-                else:
-                    st.info("No program comparison data available")
-            else:
-                st.info("Google Sheets data not available for program comparison")
-
-        # ========== TAB 6: Regional Map ==========
-    with aa_tab6:
-        if _tab_open(aa_tab6):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Regional Stock Distribution Map</h3>", unsafe_allow_html=True)
-            st.caption("🔴 Red = HMOS < 2 (Understock) | 🟢 Green = HMOS 2-4 (Normal) | 🔵 Skyblue = HMOS > 4 (Overstock)")
-
-            branch_coords = {
-                'Adama Branch': [8.5483, 39.2696],
-                'Addis Ababa Branch 1': [9.0320, 38.7469],
-                'Addis Ababa Branch 2': [9.0320, 38.7469],
-                'Arba Minch Branch': [6.0333, 37.5500],
-                'Assosa Branch': [10.0667, 34.5333],
-                'Bahir Dar Branch': [11.5742, 37.3613],
-                'Dessie Branch': [11.1333, 39.6333],
-                'Dire Dawa Branch': [9.6000, 41.8500],
-                'Gambela Branch': [8.2500, 34.5833],
-                'Gondar Branch': [12.6000, 37.4667],
-                'Hawassa Branch': [7.0500, 38.4667],
-                'Jigjiga Branch': [9.3500, 42.8000],
-                'Jimma Branch': [7.6667, 36.8333],
-                'Mekele Branch': [13.4967, 39.4769],
-                'Shire Branch': [14.1000, 38.2833]
-            }
-
-            if branch_amc_data is not None and not branch_amc_data.empty:
-                branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
-                map_data = []
-
-                for stock_col in branch_stock_cols:
-                    if stock_col in branch_amc_data.columns:
-                        merged = pd.merge(
-                            df[['Material Description', stock_col]],
-                            branch_amc_data[['Material Description', stock_col]],
-                            on='Material Description',
-                            how='inner'
-                        )
-                        if not merged.empty:
-                            stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
-                            amc_values = pd.to_numeric(merged[stock_col + '_y'], errors='coerce').fillna(1)
-                            amc_values = amc_values.replace(0, 1)
-                            hmos_values = (stock_values / amc_values).values
-                            valid_hmos = hmos_values[hmos_values > 0]
-                            avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
-
-                            if avg_hmos < 2:
-                                status = "Understock"
-                            elif avg_hmos <= 4:
-                                status = "Normal"
-                            else:
-                                status = "Overstock"
-
-                            coords = branch_coords.get(stock_col, [9.0, 38.0])
-                            map_data.append({
-                                'Branch': stock_col,
-                                'Latitude': coords[0],
-                                'Longitude': coords[1],
-                                'Average HMOS': round(avg_hmos, 2),
-                                'Status': status
-                            })
-
-                if map_data:
-                    map_df = pd.DataFrame(map_data)
-
-                    # ============================================================
-                    # ✅ FIXED: Use scatter_geo instead of scatter_mapbox
-                    #    (no Mapbox token required — works on Streamlit Cloud)
-                    # ============================================================
-                    fig = px.scatter_geo(
-                        map_df,
-                        lat='Latitude',
-                        lon='Longitude',
-                        size='Average HMOS',
-                        size_max=30,
-                        color='Status',
-                        hover_name='Branch',
-                        hover_data={'Average HMOS': True, 'Latitude': False, 'Longitude': False},
-                        color_discrete_map={
-                            'Understock': 'red',
-                            'Normal': 'green',
-                            'Overstock': 'skyblue'
-                        },
-                        title='Branch Stock Distribution Map (Average HMOS)'
-                    )
-
-                    fig.update_geos(
-                        showcountries=True,
-                        showcoastlines=True,
-                        showland=True,
-                        showlakes=False,
-                        landcolor="lightgray",
-                        countrycolor="white",
-                        coastlinecolor="white",
-                        fitbounds="locations",   # auto-zoom to Ethiopia
-                        projection_type="natural earth"
-                    )
-
-                    fig.update_layout(
-                        height=600,
-                        margin=dict(l=0, r=0, t=50, b=0),
-                        legend=dict(
-                            orientation="h",
-                            yanchor="bottom",
-                            y=1.02,
-                            xanchor="right",
-                            x=1
-                        )
-                    )
-
-                    st.plotly_chart(fig, use_container_width=True)
-
-                    # Summary table below the map
-                    st.markdown("### 📋 Branch Summary")
-                    summary_display = map_df[['Branch', 'Average HMOS', 'Status']].copy()
-                    summary_display = summary_display.sort_values('Average HMOS', ascending=False)
-                    st.dataframe(
-                        summary_display,
-                        use_container_width=True,
-                        hide_index=True,
-                        column_config={
-                            'Branch': st.column_config.TextColumn('Branch', width='medium'),
-                            'Average HMOS': st.column_config.NumberColumn('Average HMOS', format='%.2f', width='small'),
-                            'Status': st.column_config.TextColumn('Status', width='small')
-                        }
-                    )
-
-                    # Quick stats
-                    col_m1, col_m2, col_m3 = st.columns(3)
-                    with col_m1:
-                        understock_count = len(map_df[map_df['Status'] == 'Understock'])
-                        st.metric("🔴 Understock Branches", understock_count)
-                    with col_m2:
-                        normal_count = len(map_df[map_df['Status'] == 'Normal'])
-                        st.metric("🟢 Normal Branches", normal_count)
-                    with col_m3:
-                        overstock_count = len(map_df[map_df['Status'] == 'Overstock'])
-                        st.metric("🔵 Overstock Branches", overstock_count)
-
-                    # Download button
-                    st.download_button(
-                        label="📥 Download Regional Map Data (Excel)",
-                        data=map_df.pipe(_xl),
-                        file_name=f"regional_map_{datetime.now().strftime('%Y%m%d')}.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        use_container_width=True
-                    )
-                else:
-                    st.info("Map data not available. Please ensure branch stock and AMC data are loaded.")
-            else:
-                st.info("Branch AMC data not available for map")
-
-    # ========== TAB 9: Report Scheduling ==========
-    with aa_tab9:
-        if _tab_open(aa_tab9):
-            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Automated Report Scheduling</h3>", unsafe_allow_html=True)
-            st.info("Configure automated reports to be sent via email on a schedule")
-
-            col1, col2 = st.columns(2)
-            with col1:
-                report_type = st.selectbox("Report Type", ["Weekly Summary", "Monthly Full Report", "Quarterly Trend Analysis"])
-                schedule_day = st.selectbox("Schedule Day", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"])
-            with col2:
-                recipient_email = st.text_input("Recipient Email", value=st.session_state['user']['email'])
-                schedule_time = st.time_input("Schedule Time", value=datetime.now().replace(hour=8, minute=0))
-
-            st.markdown("### Report Content Options")
-            include_sections = st.multiselect("Include Sections", 
-                                              ["Stock Status", "KPIs & Analytics", "Decision Briefs", 
-                                               "Branch Rankings", "Redistribution Recommendations", "Expiry Alerts"],
-                                              default=["Stock Status", "KPIs & Analytics"])
-
-            if st.button("📅 Schedule Report", use_container_width=True, type="primary"):
-                st.success(f"✅ Report scheduled! {report_type} will be sent to {recipient_email} every {schedule_day} at {schedule_time.strftime('%H:%M')}")
-                st.info("📧 In production, this would connect to a cron job / scheduler to automatically generate and email reports")
-
-                st.markdown("### 📄 Report Preview")
-                preview_df = df_filtered.head(10)[['Material Description', 'NMOS', 'Stock Status', 'Risk Type']].copy()
-                st.dataframe(preview_df, use_container_width=True)
-                st.download_button("📥 Download Sample Report", preview_df.pipe(_xl), f"{report_type.replace(' ', '_')}_sample.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-            st.markdown("---")
-            st.markdown("### 📧 Email Configuration (Admin Only)")
-            if st.session_state['user']['role'] == 'admin':
-                smtp_server = st.text_input("SMTP Server", placeholder="smtp.gmail.com")
-                smtp_port = st.number_input("SMTP Port", value=587)
-                sender_email = st.text_input("Sender Email")
-                sender_password = st.text_input("Sender Password", type="password")
-                if st.button("💾 Save Email Settings"):
-                    st.success("Email settings saved (simulated)")
-            else:
-                st.info("Contact administrator to configure email settings")
-
-    st.stop()
-
-elif page == "Executive Summary":
-    # ===================================================
-    # EXECUTIVE SUMMARY PAGE
-    # ===================================================
-    st.markdown("<h1 style='font-size: 36px; font-weight: bold; font-family: Times New Roman;' class='gradient-text'>📊 Executive Summary Dashboard</h1>", unsafe_allow_html=True)
-    st.caption(f"Report Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Program: {', '.join(selected_programs_list) if selected_programs_list else 'All Programs'}")
-
-    # Sidebar -> section navigation
-    _apply_nav_target("Executive Summary", 6, "scroll")
-
-    # Check if we have data
-    if df_filtered.empty:
-        st.warning("No data available for the selected filters.")
-        st.stop()
-
-    # Calculate metrics only if data exists
-    Availability = 0
-    sap_achievement = 0
-    avg_avail_gap = 0
-
-    if 'NMOS' in df_filtered.columns and not df_filtered.empty:
-        nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
-        if len(nmos_values) > 0:
-            Availability = (nmos_values > 1).mean() * 100
-            sap_achievement = nmos_range_stats(df_filtered)[0]
-
-        if 'Distr. Gap' in df_filtered.columns:
-            avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
-            if len(avail_gap_values) > 0:
-                avg_avail_gap = avail_gap_values.mean()
-
-    # Initialize other variables
-    total_cv_materials = 0
-    low_variation = 0
-    moderate_variation = 0
-    high_variation = 0
-    low_pct = 0
-    mod_pct = 0
-    high_pct = 0
-    top_branch = "N/A"
-    bottom_branch = "N/A"
-    top_score = 0
-    bottom_score = 0
-    top_program = "N/A"
-    bottom_program = "N/A"
-    top_program_score = 0
-    bottom_program_score = 0
-
-    # SECTION 1: PERFORMANCE METRICS
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>🎯 1. Performance Metrics</h2>", unsafe_allow_html=True)
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 15px; padding: 20px; color: white;'>
-            <h3 style='margin:0; font-size: 14px; opacity:0.9'>Availability</h3>
-            <p style='margin:0; font-size: 36px; font-weight: bold;'>{Availability:.1f}%</p>
-            <p style='margin:0; font-size: 12px; opacity:0.8'>Target: 100%</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with col2:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white;'>
-            <h3 style='margin:0; font-size: 14px; opacity:0.9'>SAP ACHIEVEMENT</h3>
-            <p style='margin:0; font-size: 36px; font-weight: bold;'>{sap_achievement:.1f}%</p>
-            <p style='margin:0; font-size: 12px; opacity:0.8'>Target: 65%</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with col3:
-        st.markdown(f"""
-        <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white;'>
-            <h3 style='margin:0; font-size: 14px; opacity:0.9'>Distr. Gap</h3>
-            <p style='margin:0; font-size: 36px; font-weight: bold;'>{avg_avail_gap:.1f}%</p>
-            <p style='margin:0; font-size: 12px; opacity:0.8'>Hubs% - Head Office%</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # SECTION 2: STOCK STATUS
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📊 2. Stock Status</h2>", unsafe_allow_html=True)
-
-    total_materials = len(df_filtered)
-    stock_out_count = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
-    understock_count = len(df_filtered[df_filtered['Stock Status'] == 'Understock']) if 'Stock Status' in df_filtered.columns else 0
-    normal_count = len(df_filtered[df_filtered['Stock Status'] == 'Normal Stock']) if 'Stock Status' in df_filtered.columns else 0
-    overstock_count = len(df_filtered[df_filtered['Stock Status'] == 'Overstock']) if 'Stock Status' in df_filtered.columns else 0
-
-    col1, col2, col3, col4, col5 = st.columns(5)
-    with col1:
-        st.metric("📦 Total Materials", total_materials)
-    with col2:
-        st.metric("🔴 Stock Out", stock_out_count, delta=f"-{stock_out_count}" if stock_out_count > 0 else "0", delta_color="inverse")
-    with col3:
-        st.metric("🟡 Understock", understock_count)
-    with col4:
-        st.metric("🟢 Normal Stock", normal_count)
-    with col5:
-        st.metric("🔵 Overstock", overstock_count)
-
-    # SECTION 3: RISK SUMMARY
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>⚠️ 3. Risk Summary</h2>", unsafe_allow_html=True)
-
-    critical_risk = len(df_filtered[df_filtered['Risk Type'] == 'Critical Risk']) if 'Risk Type' in df_filtered.columns else 0
-    risk_stock_out = len(df_filtered[df_filtered['Risk Type'] == 'Risk of Stock out']) if 'Risk Type' in df_filtered.columns else 0
-    expiry_risk = len(df_filtered[df_filtered['Risk Type'] == 'Expiry Risk']) if 'Risk Type' in df_filtered.columns else 0
-
-    st.markdown(f"""
-    <table style='width: 100%; border-collapse: collapse; margin: 20px 0;'>
-        <tr style='background-color: #ff4444; color: white; text-align: center;'>
-            <th style='padding: 15px; font-size: 18px; border-radius: 10px 0 0 0;'>🔴 CRITICAL RISK</th>
-            <th style='padding: 15px; font-size: 18px; background-color: #ffa500;'>🟡 RISK OF STOCK OUT</th>
-            <th style='padding: 15px; font-size: 18px; background-color: #ff9800; border-radius: 0 10px 0 0;'>⚠️ EXPIRY RISK</th>
-        </tr>
-        <tr style='text-align: center; background-color: #f8f9fa;'>
-            <td style='padding: 20px; font-size: 42px; font-weight: bold; color: #ff4444;'>{critical_risk}</td>
-            <td style='padding: 20px; font-size: 42px; font-weight: bold; color: #ffa500;'>{risk_stock_out}</td>
-            <td style='padding: 20px; font-size: 42px; font-weight: bold; color: #ff9800;'>{expiry_risk}</td>
-        </tr>
-        <tr style='text-align: center; background-color: #ffffff;'>
-            <td style='padding: 10px; font-size: 14px;'>require URGENT attention</td>
-            <td style='padding: 10px; font-size: 14px;'>need expediting</td>
-            <td style='padding: 10px; font-size: 14px;'>approaching expiration</td>
-        </tr>
-    </table>
-    """, unsafe_allow_html=True)
-
-    # SECTION 4: HUBS DISTRIBUTION
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📍 4. Stock Distribution Across Hubs by MOS</h2>", unsafe_allow_html=True)
-
-    if 'CV Category' in df_filtered.columns and not df_filtered.empty:
-        cv_counts = df_filtered['CV Category'].value_counts()
-        total_cv_materials = len(df_filtered[df_filtered['CV Category'] != 'Unknown'])
-
-        low_variation = cv_counts.get('Low variation', 0)
-        moderate_variation = cv_counts.get('Moderate variation', 0)
-        high_variation = cv_counts.get('High variation', 0)
-
-        if total_cv_materials > 0:
-            low_pct = (low_variation / total_cv_materials * 100)
-            mod_pct = (moderate_variation / total_cv_materials * 100)
-            high_pct = (high_variation / total_cv_materials * 100)
-
-        col1, col2, col3, col4 = st.columns(4)
-        with col1:
-            st.metric("📊 Total Materials", total_cv_materials)
-        with col2:
-            st.metric("🟢 Low Variation (<50%)", f"{low_variation} ({low_pct:.1f}%)")
-        with col3:
-            st.metric("🟡 Moderate Variation (50-100%)", f"{moderate_variation} ({mod_pct:.1f}%)")
-        with col4:
-            st.metric("🔴 High Variation (>100%)", f"{high_variation} ({high_pct:.1f}%)")
-    else:
-        st.info("CV Category data not available")
-
-    # SECTION 5: BRANCH RANKING
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>🏆 5. Branch Ranking</h2>", unsafe_allow_html=True)
-    st.caption("Availability = materials with HMOS ≥ 0.5 (at least 2 weeks of stock)")
-    st.caption("Ranking based on: Availability Score (0-4) + Avg HMOS Score (0-2) + Stock-out Score (0-3) = Max 9 points")
-
-    if branch_amc_data is not None and not branch_amc_data.empty and not df.empty:
-        branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
-        amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
-        rankings = []
-
-        for amc_branch in amc_branch_cols:
-            stock_col = None
-            for bc in branch_stock_cols:
-                if amc_branch == bc:
-                    stock_col = bc
-                    break
-
-            if stock_col and stock_col in df.columns and amc_branch in branch_amc_data.columns:
-                try:
-                    merged = pd.merge(
-                        df[['Material Description', stock_col]].dropna(subset=['Material Description']), 
-                        branch_amc_data[['Material Description', amc_branch]].dropna(subset=['Material Description']), 
-                        on='Material Description', 
-                        how='inner'
-                    )
-
-                    if not merged.empty:
-                        stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
-                        amc_values = pd.to_numeric(merged[amc_branch + '_y'], errors='coerce').fillna(1)
-                        amc_values = amc_values.replace(0, 1)
-                        branch_hmos = (stock_values / amc_values).values
-
-                        Availability_count = np.sum(branch_hmos >= 0.5)
-                        total_materials_branch = len(branch_hmos)
-                        valid_hmos = branch_hmos[branch_hmos > 0]
-                        avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
-                        stock_out_materials = total_materials_branch - Availability_count
-
-                        if total_materials_branch > 0:
-                            Availability_pct = (Availability_count / total_materials_branch * 100)
-                            if Availability_pct == 100:
-                                Availability_points = 4
-                            elif Availability_pct >= 85:
-                                Availability_points = 3
-                            elif Availability_pct >= 75:
-                                Availability_points = 2
-                            elif Availability_pct >= 55:
-                                Availability_points = 1
-                            else:
-                                Availability_points = 0
-                        else:
-                            Availability_points = 0
-
-                        if 2 <= avg_hmos <= 4:
-                            hmos_points = 2
-                        elif (1 <= avg_hmos < 2) or (4 < avg_hmos <= 6):
-                            hmos_points = 1
-                        else:
-                            hmos_points = 0
-
-                        if stock_out_materials <= 10:
-                            stockout_points = 3
-                        elif stock_out_materials <= 20:
-                            stockout_points = 2
-                        else:
-                            stockout_points = 0
-
-                        total_score = Availability_points + hmos_points + stockout_points
-
-                        rankings.append({
-                            'Branch': amc_branch,
-                            'Total Score': total_score
-                        })
-                except Exception:
-                    continue
-
-        if rankings:
-            rankings_df = pd.DataFrame(rankings).sort_values('Total Score', ascending=False)
-            top_branch = rankings_df.iloc[0]['Branch']
-            bottom_branch = rankings_df.iloc[-1]['Branch']
-            top_score = rankings_df.iloc[0]['Total Score']
-            bottom_score = rankings_df.iloc[-1]['Total Score']
-
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🏆 TOP BRANCH</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_branch}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {top_score}/9 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM BRANCH</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_branch}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_score}/9 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-        else:
-            st.info("No branch ranking data available")
-    else:
-        st.info("Branch AMC data not available for ranking")
-
-    # SECTION 6: PROGRAM PERFORMANCE
-    st.markdown("---")
-    st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📊 6. Program Performance</h2>", unsafe_allow_html=True)
-    st.caption("Ranking based on: Availability (100%=1), SAP (≥65%=1), Stock-out Rate (0%=1), Overstock Rate (0%=1), Avg NMOS (6-18 months; vaccines 4-10 = 1) = Max 5 points")
-
-    if google_sheets and len(google_sheets) > 0 and not df.empty:
-        program_metrics = []
-        for program_name, program_df in google_sheets.items():
-            if program_df.empty or 'Material Description' not in program_df.columns:
-                continue
-
-            merged = program_df[['Material Description']].merge(
-                df[['Material Description', 'NMOS']], on='Material Description', how='left'
-            )
-            nmos_values = pd.to_numeric(merged['NMOS'], errors='coerce').dropna()
-
-            if len(nmos_values) > 0:
-                composite_score = 0
-                Availability_prog = (nmos_values > 1).mean() * 100
-                if Availability_prog == 100:
-                    composite_score += 1
-                sap_prog = nmos_range_stats(merged)[0]
-                if sap_prog >= 65:
-                    composite_score += 1
-                stock_out_rate = (nmos_values < 1).mean() * 100
-                if stock_out_rate == 0:
-                    composite_score += 1
-                overstock_rate = nmos_range_stats(merged)[1]
-                if overstock_rate == 0:
-                    composite_score += 1
-                avg_nmos_prog = nmos_values.mean()
-                _lo_p, _hi_p = program_levels(program_name)
-                if _lo_p <= avg_nmos_prog <= _hi_p:
-                    composite_score += 1
-
-                program_metrics.append({
-                    'Program': program_name,
-                    'Composite Score': composite_score
-                })
-
-        if program_metrics:
-            prog_df = pd.DataFrame(program_metrics).sort_values('Composite Score', ascending=False)
-            top_program = prog_df.iloc[0]['Program']
-            bottom_program = prog_df.iloc[-1]['Program']
-            top_program_score = prog_df.iloc[0]['Composite Score']
-            bottom_program_score = prog_df.iloc[-1]['Composite Score']
-
-            col1, col2 = st.columns(2)
-            with col1:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🥇 TOP PROGRAM</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_program}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {top_program_score}/5 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-            with col2:
-                st.markdown(f"""
-                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
-                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM PROGRAM</h3>
-                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_program}</p>
-                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_program_score}/5 points</p>
-                </div>
-                """, unsafe_allow_html=True)
-        else:
-            st.info("No program data available for comparison")
-    else:
-        st.info("Google Sheets data not available for program comparison")
-
-    st.markdown("---")
-
-    summary_text = f"""
-EXECUTIVE SUMMARY REPORT
-Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-Program: {', '.join(selected_programs_list) if selected_programs_list else 'All Programs'}
-
-================================================================================
-1. PERFORMANCE METRICS
-================================================================================
-• Availability: {Availability:.1f}% (Target: 100%)
-• SAP Achievement: {sap_achievement:.1f}% (Target: 65%)
-• Distr. Gap: {avg_avail_gap:.1f}%
-
-================================================================================
-2. STOCK STATUS
-================================================================================
-• Total Materials: {total_materials}
-• Stock Out: {stock_out_count}
-• Understock: {understock_count}
-• Normal Stock: {normal_count}
-• Overstock: {overstock_count}
-
-================================================================================
-3. RISK SUMMARY
-================================================================================
-• Critical Risk: {critical_risk}
-• Risk of Stock Out: {risk_stock_out}
-• Expiry Risk: {expiry_risk}
-
-================================================================================
-4. STOCK DISTRIBUTION ACROSS HUBS
-================================================================================
-• Total Materials: {total_cv_materials}
-• Low Variation (<50%): {low_variation} ({low_pct:.1f}%)
-• Moderate Variation (50-100%): {moderate_variation} ({mod_pct:.1f}%)
-• High Variation (>100%): {high_variation} ({high_pct:.1f}%)
-
-================================================================================
-5. BRANCH RANKING
-================================================================================
-• Top Branch: {top_branch} ({top_score}/9 points)
-• Bottom Branch: {bottom_branch} ({bottom_score}/9 points)
-
-================================================================================
-6. PROGRAM PERFORMANCE
-================================================================================
-• Top Program: {top_program} ({top_program_score}/5 points)
-• Bottom Program: {bottom_program} ({bottom_program_score}/5 points)
-================================================================================
-    """
-
-    st.download_button(
-        label="📥 Download Executive Summary Report",
-        data=summary_text,
-        file_name=f"executive_summary_{datetime.now().strftime('%Y%m%d')}.txt",
-        mime="text/plain",
-        use_container_width=True,
-        type="primary"
-    )
-
-    st.stop()
 # ===================================================
 # MAIN DASHBOARD (7 Tabs)
 # ===================================================
@@ -6408,245 +5353,307 @@ else:
     if subcategory_filter != "All" and len(selected_programs_list) == 1:
         program_display = f"{selected_programs_list[0]} - {subcategory_filter}"
 
-    # Header: title only (EPSS badge is in the sidebar, filters + display settings sit right below this title)
+    # Header (title; the 🎯 Selection panel sits right below it)
+
     with _title_slot:
         st.markdown("""
-        <style>
-            .sm-app-header {
-                background: linear-gradient(135deg, #1a5276 0%, #2e86c1 50%, #1a5276 100%);
-                padding: 20px 30px;
-                border-radius: 12px;
-                margin-bottom: 20px;
-                color: white;
-                box-shadow: 0 4px 20px rgba(26, 82, 118, 0.3);
-                border: 2px solid rgba(255,255,255,0.1);
-            }
-            .sm-app-header h1.sm-app-title {
-                margin: 0 !important;
-                padding: 0 !important;
-                font-weight: 700;
-                color: #ffffff !important;
-                font-family: 'Times New Roman', Times, serif !important;
-                font-size: 2.2rem !important;
-                line-height: 1.2;
-                display: inline-block;
-                animation: smTitleFloat 3.5s ease-in-out infinite,
-                           smTitleGlow 3.5s ease-in-out infinite;
-            }
-            @keyframes smTitleFloat {
-                0%, 100% { transform: translateY(0); }
-                50%      { transform: translateY(-3px); }
-            }
-            @keyframes smTitleGlow {
-                0%, 100% { text-shadow: 0 0 4px rgba(255,255,255,0.20); }
-                50%      { text-shadow: 0 0 14px rgba(255,255,255,0.65); }
-            }
-            @media (prefers-reduced-motion: reduce) {
-                .sm-app-header h1.sm-app-title { animation: none; }
-            }
-        </style>
-        <div class="sm-app-header">
-            <h1 class="sm-app-title">📦 STOCK MANAGEMENT TOOL</h1>
-        </div>
-        """, unsafe_allow_html=True)
+    <style>
+        .sm-app-header {
+            background: linear-gradient(135deg, #1a5276 0%, #2e86c1 50%, #1a5276 100%);
+            padding: 20px 30px;
+            border-radius: 12px;
+            margin-bottom: 0;
+            color: white;
+            box-shadow: 0 4px 20px rgba(26, 82, 118, 0.3);
+            border: 2px solid rgba(255,255,255,0.1);
+        }
+        .sm-app-header h1.sm-app-title {
+            margin: 0 !important;
+            padding: 0 !important;
+            font-weight: 700;
+            color: #ffffff !important;
+            font-family: 'Times New Roman', Times, serif !important;
+            font-size: 2.2rem !important;
+            line-height: 1.2;
+            display: inline-block;
+            animation: smTitleFloat 3.5s ease-in-out infinite,
+                       smTitleGlow 3.5s ease-in-out infinite;
+        }
+        @keyframes smTitleFloat {
+            0%, 100% { transform: translateY(0); }
+            50%      { transform: translateY(-3px); }
+        }
+        @keyframes smTitleGlow {
+            0%, 100% { text-shadow: 0 0 4px rgba(255,255,255,0.20); }
+            50%      { text-shadow: 0 0 14px rgba(255,255,255,0.65); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .sm-app-header h1.sm-app-title { animation: none; }
+        }
+    </style>
+    <div class="sm-app-header">
+        <h1 class="sm-app-title">📦 STOCK MANAGEMENT TOOL</h1>
+    </div>
+    """, unsafe_allow_html=True)
 
-    st.markdown("---")
+    # Quick access: the most used sections, also available in the main panel (same targets as the sidebar)
+    _QUICK = [("Dashboard", "Dashboard", None), ("Stock Status Report", "Stock Status Report", None),
+              ("Hubs Distribution", "Outbound", 0), ("Decision Briefs", "Inbound", 0),
+              ("New Deliveries", "Inbound", 2)]
+    _QUICK = [q for q in _QUICK if q[1] in NAV_TREE]
+    if _QUICK:
+        with _quick_slot:
+            st.markdown("""
+            <style>
+            div.st-key-quick_bar { border-bottom: 1px solid rgba(128,128,128,.35); margin: -0.4rem 0 0.6rem 0; }
+            div.st-key-quick_bar div[data-testid="stHorizontalBlock"] { gap: 0.2rem; }
+            div.st-key-quick_bar button {
+                background: transparent !important; border: none !important; box-shadow: none !important;
+                border-bottom: 3px solid transparent !important; border-radius: 0 !important;
+                padding: 10px 6px !important; min-height: 0 !important; transform: none !important; width: 100% !important; }
+            div.st-key-quick_bar button p { font-size: 16px !important; font-weight: 700 !important;
+                font-family: 'Times New Roman', sans-serif !important; color: inherit !important; white-space: normal !important; text-align: left !important; overflow: visible !important; text-overflow: clip !important; }
+            div.st-key-quick_bar button > div { justify-content: flex-start !important; width: 100% !important; overflow: visible !important; }
+            div.st-key-quick_bar button:hover { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%) !important; }
+            div.st-key-quick_bar button:hover p { color: #ffffff !important; }
+            div.st-key-quick_bar button[kind="primary"],
+            div.st-key-quick_bar button[data-testid="stBaseButton-primary"] {
+                border-bottom: 3px solid #c8374a !important; }
+            div.st-key-quick_bar button[kind="primary"] p,
+            div.st-key-quick_bar button[data-testid="stBaseButton-primary"] p { color: #c8374a !important; }
+            div.st-key-quick_bar button[kind="primary"]:hover p,
+            div.st-key-quick_bar button[data-testid="stBaseButton-primary"]:hover p { color: #ffffff !important; }
+            </style>
+            """, unsafe_allow_html=True)
+            for _qcol, (_ql, _qp, _qi) in zip(st.columns(len(_QUICK), gap="small"), _QUICK):
+                _q_active = (page == _qp) and (_qi is None or st.session_state.nav_sub.get(_qp, 0) == _qi)
+                with _qcol:
+                    if st.button(_ql, key=f"quick_{_qp}_{_qi}", use_container_width=True,
+                                 type="primary" if _q_active else "secondary"):
+                        if not _q_active:
+                            _go_nav(_qp, _qi)
+                            if _qi is not None:
+                                st.session_state.nav_expanded.add(_qp)
+                            st.rerun()
 
-    # Quick Summary Section - Use program_display here
-    if show_all_programs or len(selected_programs_list) == 0:
-        program_name = "All Programs"
-    elif len(selected_programs_list) == 1:
-        program_name = selected_programs_list[0]
+    # Section selector (linked to the sidebar) - only the selected section is rendered
+    tab_dash = tab1 = tab3 = tab4 = tab6 = tab7 = _NO_TAB
+    aa_tab1 = aa_tab2 = aa_tab4 = aa_tab5 = aa_tab6 = aa_tab9 = _NO_TAB
+    if page == "Dashboard":
+        tab_dash = st.container()
+    elif page == "Stock Status Report":
+        tab1 = st.container()
+    elif page == "Inbound":
+        # No tab row in the main panel: the sidebar chooses the section
+        _sl = [_NO_TAB] * 5
+        _sl[min(int(st.session_state.nav_sub.get("Inbound", 0)), 4)] = st.container()
+        tab3, tab6, tab7, aa_tab5, aa_tab9 = _sl
     else:
-        program_name = f"{len(selected_programs_list)} Programs"
+        _sl = [_NO_TAB] * 5
+        _sl[min(int(st.session_state.nav_sub.get("Outbound", 0)), 4)] = st.container()
+        tab4, aa_tab2, aa_tab4, aa_tab1, aa_tab6 = _sl
 
-    if subcategory_filter != "All" and len(selected_programs_list) == 1:
-        program_name = f"{selected_programs_list[0]} - {subcategory_filter}"
 
-    # Calculate metrics
-    if not df_filtered.empty and 'NMOS' in df_filtered.columns:
-        nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
-        Availability = (nmos_values > 1).mean() * 100 if len(nmos_values) > 0 else 0
-        sap = nmos_range_stats(df_filtered)[0] if len(nmos_values) > 0 else 0
-
-        if 'Distr. Gap' in df_filtered.columns:
-            avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
-            avg_avail_gap = avail_gap_values.mean() if len(avail_gap_values) > 0 else 0
+# ---------------------------------------------------
+# TAB 1 - Dashboard (Quick Summary, Performance Metrics, Hubs/Branch/Program summaries)
+# ---------------------------------------------------
+with tab_dash:
+    if _tab_open(tab_dash):
+        # Quick Summary Section - Use program_display here
+        if show_all_programs or len(selected_programs_list) == 0:
+            program_name = "All Programs"
+        elif len(selected_programs_list) == 1:
+            program_name = selected_programs_list[0]
         else:
-            avg_avail_gap = 0
+            program_name = f"{len(selected_programs_list)} Programs"
 
-        # Avg. Lead Time = Avg Procurement Lead (synced from the Procurement Lead Time tab)
-        try:
-            # same base as the Procurement Lead Time tab (global df), so the numbers match
-            _kpi_lead = _compute_avg_proc_lead(df)
-        except Exception:
-            _kpi_lead = st.session_state.get('kpi_avg_proc_lead')
-        st.session_state['kpi_avg_proc_lead'] = _kpi_lead
-        avg_lead_time_display = f"{_kpi_lead} days" if _kpi_lead is not None else "N/A"
+        if subcategory_filter != "All" and len(selected_programs_list) == 1:
+            program_name = f"{selected_programs_list[0]} - {subcategory_filter}"
 
-        # Calculate stock status counts
-        total_items = len(df_filtered)
-        stock_out = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
-        understock = len(df_filtered[df_filtered['Stock Status'] == 'Understock']) if 'Stock Status' in df_filtered.columns else 0
-        normal = len(df_filtered[df_filtered['Stock Status'] == 'Normal Stock']) if 'Stock Status' in df_filtered.columns else 0
-        overstock = len(df_filtered[df_filtered['Stock Status'] == 'Overstock']) if 'Stock Status' in df_filtered.columns else 0
+        # Calculate metrics
+        if not df_filtered.empty and 'NMOS' in df_filtered.columns:
+            nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
+            Availability = (nmos_values > 1).mean() * 100 if len(nmos_values) > 0 else 0
+            sap = nmos_range_stats(df_filtered)[0] if len(nmos_values) > 0 else 0
 
-        # Calculate Decision Brief metrics
-        stock_out_items = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
-        at_risk_stock_out = len(df_filtered[df_filtered['Risk Type'] == 'Risk of Stock out']) if 'Risk Type' in df_filtered.columns else 0
-        at_risk_expiry = len(df_filtered[df_filtered['Risk Type'] == 'Expiry Risk']) + len(df_filtered[df_filtered['Risk Type'] == 'Critical Risk']) if 'Risk Type' in df_filtered.columns else 0
+            if 'Distr. Gap' in df_filtered.columns:
+                avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
+                avg_avail_gap = avail_gap_values.mean() if len(avail_gap_values) > 0 else 0
+            else:
+                avg_avail_gap = 0
 
-        # Items with Problems = SUM of all problems
-        items_with_problems = stock_out_items + at_risk_stock_out + at_risk_expiry
+            # Avg. Lead Time = Avg Procurement Lead (synced from the Procurement Lead Time tab)
+            try:
+                # same base as the Procurement Lead Time tab (global df), so the numbers match
+                _kpi_lead = _compute_avg_proc_lead(df)
+            except Exception:
+                _kpi_lead = st.session_state.get('kpi_avg_proc_lead')
+            st.session_state['kpi_avg_proc_lead'] = _kpi_lead
+            avg_lead_time_display = f"{_kpi_lead} days" if _kpi_lead is not None else "N/A"
 
-        # Quick Summary Box with Total Items in title
-        st.markdown(f"""
+            # Calculate stock status counts
+            total_items = len(df_filtered)
+            stock_out = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
+            understock = len(df_filtered[df_filtered['Stock Status'] == 'Understock']) if 'Stock Status' in df_filtered.columns else 0
+            normal = len(df_filtered[df_filtered['Stock Status'] == 'Normal Stock']) if 'Stock Status' in df_filtered.columns else 0
+            overstock = len(df_filtered[df_filtered['Stock Status'] == 'Overstock']) if 'Stock Status' in df_filtered.columns else 0
+
+            # Calculate Decision Brief metrics
+            stock_out_items = len(df_filtered[df_filtered['Stock Status'] == 'Stock Out']) if 'Stock Status' in df_filtered.columns else 0
+            at_risk_stock_out = len(df_filtered[df_filtered['Risk Type'] == 'Risk of Stock out']) if 'Risk Type' in df_filtered.columns else 0
+            at_risk_expiry = len(df_filtered[df_filtered['Risk Type'] == 'Expiry Risk']) + len(df_filtered[df_filtered['Risk Type'] == 'Critical Risk']) if 'Risk Type' in df_filtered.columns else 0
+
+            # Items with Problems = SUM of all problems
+            items_with_problems = stock_out_items + at_risk_stock_out + at_risk_expiry
+
+            # Quick Summary Box with Total Items in title
+            st.markdown(f"""
         <div style='background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border-radius: 15px; padding: 15px; border: 1px solid #dee2e6; margin-bottom: 15px;'>
             <h4 style='margin: 0 0 10px 0; font-size: 16px; font-weight: bold; color: #1a5276;'>📊 {program_name} Quick Summary  |  📦 Total Items: {total_items}</h4>
         </div>
         """, unsafe_allow_html=True)
 
-        # ========== ROW 1: KPIs (Gradient Background, White Text) ==========
-        st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin-bottom: 5px;'>📈 KPIs</p>", unsafe_allow_html=True)
-        col_a, col_s, col_g, col_lead = st.columns(4)
-        with col_a:
-            st.markdown(f"""
+            # ========== ROW 1: KPIs (Gradient Background, White Text) ==========
+            st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin-bottom: 5px;'>📈 KPIs</p>", unsafe_allow_html=True)
+            col_a, col_s, col_g, col_lead = st.columns(4)
+            with col_a:
+                st.markdown(f"""
             <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
                 <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Availability</p>
                 <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{Availability:.1f}%</p>
             </div>
             """, unsafe_allow_html=True)
-        with col_s:
-            st.markdown(f"""
+            with col_s:
+                st.markdown(f"""
             <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
                 <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>SAP</p>
                 <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{sap:.1f}%</p>
             </div>
             """, unsafe_allow_html=True)
-        with col_g:
-            st.markdown(f"""
+            with col_g:
+                st.markdown(f"""
             <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
                 <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Distr. Gap</p>
                 <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{avg_avail_gap:.1f}%</p>
             </div>
             """, unsafe_allow_html=True)
-        with col_lead:
-            st.markdown(f"""
+            with col_lead:
+                st.markdown(f"""
             <div style='text-align: center; padding: 10px; background: linear-gradient(135deg, #fa709a 0%, #fee140 100%); border-radius: 10px; margin: 5px; transition: all 0.3s ease; cursor: pointer;'>
                 <p style='margin: 0; font-size: 14px; color: white; opacity: 0.9'>Avg.Lead Time</p>
                 <p style='margin: 0; font-size: 24px; font-weight: bold; color: white;'>{avg_lead_time_display}</p>
             </div>
             """, unsafe_allow_html=True)
 
-        # ========== ROW 2: Stock Status (White Background, Black Text) - CLICKABLE ==========
-        st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>📊 Stock Status</p>", unsafe_allow_html=True)
-        _stock_cards = [
-            ("so", "Stock Out", "#e74c3c", stock_out),
-            ("us", "Understock", "#f39c12", understock),
-            ("ns", "Normal Stock", "#27ae60", normal),
-            ("os", "Overstock", "#2980b9", overstock),
-        ]
-        for _col, (_k, _lbl, _clr, _val) in zip(st.columns(4), _stock_cards):
-            with _col:
-                if True:
-                    st.markdown(f"""
+            # ========== ROW 2: Stock Status (White Background, Black Text) - CLICKABLE ==========
+            st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>📊 Stock Status</p>", unsafe_allow_html=True)
+            _stock_cards = [
+                ("so", "Stock Out", "#e74c3c", stock_out),
+                ("us", "Understock", "#f39c12", understock),
+                ("ns", "Normal Stock", "#27ae60", normal),
+                ("os", "Overstock", "#2980b9", overstock),
+            ]
+            for _col, (_k, _lbl, _clr, _val) in zip(st.columns(4), _stock_cards):
+                with _col:
+                    if True:
+                        st.markdown(f"""
                     <div style='text-align: center; padding: 10px; background: white; border-radius: 10px; margin: 5px; transition: all 0.3s ease; box-shadow: 0 2px 4px rgba(0,0,0,0.1); cursor: pointer;'>
                         <p style='margin: 0; font-size: 14px; color: {_clr}; font-weight: bold;'>{_lbl}</p>
                         <p style='margin: 0; font-size: 24px; font-weight: bold; color: #333;'>{_val}</p>
                     </div>
                     """, unsafe_allow_html=True)
-                    if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
-                        st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
-                        st.rerun()
+                        if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
+                            st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
+                            st.rerun()
 
-        # ========== ROW 3: Items with Problems (Black Background, White Text, Rounded Box) - CLICKABLE ==========
-        st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>⚠️ Items with Problems</p>", unsafe_allow_html=True)
-        _problem_cards = [
-            ("pr", "Items with Problems", "#9b59b6", items_with_problems, "13px", "12px"),
-            ("po", "Stock Out Items", "#e74c3c", stock_out_items, "13px", "12px"),
-            ("pk", "At Risk of Stock Out", "#f39c12", at_risk_stock_out, "13px", "12px"),
-            ("pe", "At Risk of Expiry", "#e67e22", at_risk_expiry, "13px", "12px"),
-        ]
-        for _col, (_k, _lbl, _clr, _val, _fs, _pad) in zip(st.columns(4), _problem_cards):
-            with _col:
-                if True:
-                    st.markdown(f"""
+            # ========== ROW 3: Items with Problems (Black Background, White Text, Rounded Box) - CLICKABLE ==========
+            st.markdown("<p style='font-size: 14px; font-weight: bold; color: #1a5276; margin: 15px 0 5px 0;'>⚠️ Items with Problems</p>", unsafe_allow_html=True)
+            _problem_cards = [
+                ("pr", "Items with Problems", "#9b59b6", items_with_problems, "13px", "12px"),
+                ("po", "Stock Out Items", "#e74c3c", stock_out_items, "13px", "12px"),
+                ("pk", "At Risk of Stock Out", "#f39c12", at_risk_stock_out, "13px", "12px"),
+                ("pe", "At Risk of Expiry", "#e67e22", at_risk_expiry, "13px", "12px"),
+            ]
+            for _col, (_k, _lbl, _clr, _val, _fs, _pad) in zip(st.columns(4), _problem_cards):
+                with _col:
+                    if True:
+                        st.markdown(f"""
                     <div style='text-align: center; padding: 12px; background: #1a1a2e; border-radius: 25px; margin: 5px; border: 1px solid #333; transition: all 0.3s ease; cursor: pointer;'>
                         <p style='margin: 0; font-size: 13px; color: {_clr}; font-weight: bold;'>{_lbl}</p>
                         <p style='margin: 5px 0 0 0; font-size: 26px; font-weight: bold; color: white;'>{_val}</p>
                     </div>
                     """, unsafe_allow_html=True)
-                    if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
-                        st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
-                        st.rerun()
+                        if st.button(f"Show {_lbl}", key=f"cardbtn_{_k}", use_container_width=True):
+                            st.session_state.card_filter = None if st.session_state.get('card_filter') == _k else _k
+                            st.rerun()
 
-        # Cards stay exactly as designed; the click is forwarded to a hidden Streamlit button.
-        st.markdown("""
+            # Cards stay exactly as designed; the click is forwarded to a hidden Streamlit button.
+            st.markdown("""
         <style>
         div[class*="st-key-cardbtn_"] { display: none !important; }
         </style>
         """, unsafe_allow_html=True)
-        _card_labels = [c[1] for c in _stock_cards] + [c[1] for c in _problem_cards]
-        _inject_parent_js(_CARD_JS.replace("__LABELS__", __import__("json").dumps(_card_labels)))
+            _card_labels = [c[1] for c in _stock_cards] + [c[1] for c in _problem_cards]
+            _inject_parent_js(_CARD_JS.replace("__LABELS__", __import__("json").dumps(_card_labels)))
 
-        # ----- Detail table for the clicked card -----
-        _CARD_DEFS = {
-            "so": ("🔴 Stock Out", lambda d: d['Stock Status'] == 'Stock Out'),
-            "us": ("🟡 Understock", lambda d: d['Stock Status'] == 'Understock'),
-            "ns": ("🟢 Normal Stock", lambda d: d['Stock Status'] == 'Normal Stock'),
-            "os": ("🔵 Overstock", lambda d: d['Stock Status'] == 'Overstock'),
-            "pr": ("⚠️ Items with Problems", lambda d: (d['Stock Status'] == 'Stock Out') | (d['Risk Type'].fillna('') != '')),
-            "po": ("🔴 Stock Out Items", lambda d: d['Stock Status'] == 'Stock Out'),
-            "pk": ("🟡 At Risk of Stock Out", lambda d: d['Risk Type'] == 'Risk of Stock out'),
-            "pe": ("🟠 At Risk of Expiry", lambda d: d['Risk Type'].isin(['Expiry Risk', 'Critical Risk'])),
-        }
-        _sel = st.session_state.get('card_filter')
-        if _sel in _CARD_DEFS:
-            _title, _fn = _CARD_DEFS[_sel]
-            _want = ['Material Description', 'Head Office', 'Hubs', 'NSOH', 'Expiry', 'AMC', 'NMOS', 'Status']
-            _cols = [c for c in _want if c in df_filtered.columns]
-            _detail = df_filtered[_fn(df_filtered)][_cols].copy()
-            # Keep the same arrangement as the Program(s) selection in the sidebar
-            _order = ([p_ for p_ in program_list if p_ != "All"] if show_all_programs else list(selected_programs_list))
-            _rank = {p_: i_ for i_, p_ in enumerate(_order)}
-            _prog_of, _pos_of = {}, {}
-            for _pn in _order:
-                _pdf = (google_sheets or {}).get(_pn)
-                if _pdf is None or 'Material Description' not in _pdf.columns:
-                    continue
-                for _i, _m in enumerate(_pdf['Material Description'].astype(str).str.strip()):
-                    if _m not in _prog_of:
-                        _prog_of[_m] = _pn
-                        _pos_of[_m] = _i
-            _mkey = _detail['Material Description'].astype(str).str.strip()
-            _detail['_r'] = _mkey.map(lambda m_: _rank.get(_prog_of.get(m_), 10_000))
-            _detail['_p'] = _mkey.map(lambda m_: _pos_of.get(m_, 10_000_000))
-            _detail = _detail.sort_values(['_r', '_p'], kind='stable').drop(columns=['_r', '_p']).reset_index(drop=True)
+            # ----- Detail table for the clicked card -----
+            _CARD_DEFS = {
+                "so": ("🔴 Stock Out", lambda d: d['Stock Status'] == 'Stock Out'),
+                "us": ("🟡 Understock", lambda d: d['Stock Status'] == 'Understock'),
+                "ns": ("🟢 Normal Stock", lambda d: d['Stock Status'] == 'Normal Stock'),
+                "os": ("🔵 Overstock", lambda d: d['Stock Status'] == 'Overstock'),
+                "pr": ("⚠️ Items with Problems", lambda d: (d['Stock Status'] == 'Stock Out') | (d['Risk Type'].fillna('') != '')),
+                "po": ("🔴 Stock Out Items", lambda d: d['Stock Status'] == 'Stock Out'),
+                "pk": ("🟡 At Risk of Stock Out", lambda d: d['Risk Type'] == 'Risk of Stock out'),
+                "pe": ("🟠 At Risk of Expiry", lambda d: d['Risk Type'].isin(['Expiry Risk', 'Critical Risk'])),
+            }
+            _sel = st.session_state.get('card_filter')
+            if _sel in _CARD_DEFS:
+                _title, _fn = _CARD_DEFS[_sel]
+                _want = ['Material Description', 'Head Office', 'Hubs', 'NSOH', 'Expiry', 'AMC', 'NMOS', 'Status']
+                _cols = [c for c in _want if c in df_filtered.columns]
+                _detail = df_filtered[_fn(df_filtered)][_cols].copy()
+                # Keep the same arrangement as the Program(s) selection in the sidebar
+                _order = ([p_ for p_ in program_list if p_ != "All"] if show_all_programs else list(selected_programs_list))
+                _rank = {p_: i_ for i_, p_ in enumerate(_order)}
+                _prog_of, _pos_of = {}, {}
+                for _pn in _order:
+                    _pdf = (google_sheets or {}).get(_pn)
+                    if _pdf is None or 'Material Description' not in _pdf.columns:
+                        continue
+                    for _i, _m in enumerate(_pdf['Material Description'].astype(str).str.strip()):
+                        if _m not in _prog_of:
+                            _prog_of[_m] = _pn
+                            _pos_of[_m] = _i
+                _mkey = _detail['Material Description'].astype(str).str.strip()
+                _detail['_r'] = _mkey.map(lambda m_: _rank.get(_prog_of.get(m_), 10_000))
+                _detail['_p'] = _mkey.map(lambda m_: _pos_of.get(m_, 10_000_000))
+                _detail = _detail.sort_values(['_r', '_p'], kind='stable').drop(columns=['_r', '_p']).reset_index(drop=True)
 
-            st.markdown(f"<h4 style='color:#1a5276; margin: 10px 0 0 0;'>{_title} — {len(_detail)} material(s)</h4>", unsafe_allow_html=True)
-            _shown = _detail.copy()
-            for _c in ['Head Office', 'Hubs', 'NSOH', 'AMC']:
-                if _c in _shown.columns:
-                    _shown[_c] = _shown[_c].apply(format_number_with_commas)
-            if 'NMOS' in _shown.columns:
-                _shown['NMOS'] = _shown['NMOS'].apply(format_mos_with_decimals)
-            render_adv_table(_shown, max_height=560)
-            _c1, _c2 = st.columns(2)
-            with _c1:
-                st.download_button(
-                    "📥 Download this table (Excel)",
-                    data=_xl(_detail, _title[2:].strip()),
-                    file_name=f"{re.sub(r'[^A-Za-z0-9]+', '_', _title[2:].strip())}_{datetime.now().strftime('%Y%m%d')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    use_container_width=True, type="primary", key=f"dl_card_{_sel}"
-                )
-            with _c2:
-                if st.button("✖ Close table", use_container_width=True, key="close_card_table"):
-                    st.session_state.card_filter = None
-                    st.rerun()
+                st.markdown(f"<h4 style='color:#1a5276; margin: 10px 0 0 0;'>{_title} — {len(_detail)} material(s)</h4>", unsafe_allow_html=True)
+                _shown = _detail.copy()
+                for _c in ['Head Office', 'Hubs', 'NSOH', 'AMC']:
+                    if _c in _shown.columns:
+                        _shown[_c] = _shown[_c].apply(format_number_with_commas)
+                if 'NMOS' in _shown.columns:
+                    _shown['NMOS'] = _shown['NMOS'].apply(format_mos_with_decimals)
+                render_adv_table(_shown, max_height=560)
+                _c1, _c2 = st.columns(2)
+                with _c1:
+                    st.download_button(
+                        "📥 Download this table (Excel)",
+                        data=_xl(_detail, _title[2:].strip()),
+                        file_name=f"{re.sub(r'[^A-Za-z0-9]+', '_', _title[2:].strip())}_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True, type="primary", key=f"dl_card_{_sel}"
+                    )
+                with _c2:
+                    if st.button("✖ Close table", use_container_width=True, key="close_card_table"):
+                        st.session_state.card_filter = None
+                        st.rerun()
 
-        # Add CSS for shake animation on all rows
-        st.markdown("""
+            # Add CSS for shake animation on all rows
+            st.markdown("""
         <style>
         div[style*="cursor: pointer;"]:hover {
             animation: gentle-shake 0.3s ease-in-out;
@@ -6661,19 +5668,397 @@ else:
         </style>
         """, unsafe_allow_html=True)
 
-        st.markdown("---")
+            st.markdown("---")
 
-    # Section selector (linked to the sidebar) - only the selected section is rendered
-    _apply_nav_target("Dashboard", 6, "tabs")
-    tab1, tab2, tab3, tab4, tab6, tab7 = _tabs_for("Dashboard")
+
+        if show_all_programs or len(selected_programs_list) == 0:
+            program_display = "All Programs"
+        elif len(selected_programs_list) == 1:
+            program_display = selected_programs_list[0]
+        else:
+            program_display = f"{len(selected_programs_list)} Programs"
+
+        if subcategory_filter != "All" and len(selected_programs_list) == 1:
+            program_display = f"{selected_programs_list[0]} - {subcategory_filter}"
+
+        st.markdown(f"<h3 style='font-size: 28px; font-weight: bold; font-family: Times New Roman;'>{program_display} Medicines Performance Metrics</h3>", unsafe_allow_html=True)
+
+        if not df_filtered.empty and 'NMOS' in df_filtered.columns:
+            nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
+            Availability = (nmos_values > 1).mean() * 100 if len(nmos_values) > 0 else 0
+            sap = nmos_range_stats(df_filtered)[0] if len(nmos_values) > 0 else 0
+
+            if 'Distr. Gap' in df_filtered.columns:
+                avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
+                avg_avail_gap = avail_gap_values.mean() if len(avail_gap_values) > 0 else 0
+            else:
+                avg_avail_gap = 0
+
+            def create_kpi_fig(value, target, title):
+                color = 'red' if value < target else 'black'
+                return go.Figure(go.Indicator(mode="gauge+number", value=value, number={'suffix': '%', 'font': {'size': 36, 'color': color}}, title={'text': f"<b>{title}</b>", 'font': {'size': 24}}, gauge={'axis': {'range': [0, 100]}, 'bar': {'color': 'skyblue'}}))
+
+            col1, col2 = st.columns(2)
+            with col1:
+                st.plotly_chart(create_kpi_fig(Availability, 100, "Availability"), use_container_width=True)
+            with col2:
+                st.plotly_chart(create_kpi_fig(sap, 65, "SAP"), use_container_width=True)
+
+            try:
+                if 'Stock Status' in df_filtered.columns:
+                    status_counts = df_filtered['Stock Status'].replace("", np.nan).dropna().value_counts()
+                    if not status_counts.empty:
+                        fig = px.pie(values=status_counts.values, names=status_counts.index, hole=0.5, color=status_counts.index, color_discrete_map={"Stock Out": "red", "Understock": "yellow", "Normal Stock": "green", "Overstock": "skyblue"})
+                        fig.update_traces(textposition='inside', textinfo='percent+value', textfont_size=16)
+                        total_count = len(df_filtered[df_filtered['Stock Status'] != ""])
+                        fig.update_layout(title={'text': f"{program_display} Stock Status (Total: {total_count} items)", 'x': 0, 'xanchor': 'left', 'font': {'size': 20, 'weight': 'bold'}}, annotations=[dict(text=f"Total<br>{total_count}", x=0.5, y=0.5, font_size=20, showarrow=False)])
+                        st.plotly_chart(fig, use_container_width=True)
+            except Exception:
+                pass
+
+            st.markdown("### 🚚 Pipeline Status Analysis")
+            pipeline_cols = [col for col in ['GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS'] if col in df_filtered.columns]
+            if pipeline_cols:
+                pipeline_summary = df_filtered[pipeline_cols].sum()
+                if pipeline_summary.sum() > 0:
+                    fig_pipeline = px.pie(values=pipeline_summary.values, names=pipeline_summary.index, title="Pipeline MOS Distribution", color_discrete_sequence=px.colors.sequential.Blues_r)
+                    fig_pipeline.update_traces(textposition='inside', textinfo='percent+label')
+                    st.plotly_chart(fig_pipeline, use_container_width=True)
+                else:
+                    st.info("No pipeline data available")
+            else:
+                st.info("Pipeline MOS columns not available")
+
+            try:
+                if 'Material Description' in df_filtered.columns and 'NMOS' in df_filtered.columns:
+                    mos_cols_chart = ['Material Description', 'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS']
+                    available_cols = [c for c in mos_cols_chart if c in df_filtered.columns]
+                    mos_df = df_filtered[available_cols].copy()
+                    mos_df['NMOS'] = pd.to_numeric(mos_df['NMOS'], errors='coerce')
+                    mos_df = mos_df[mos_df['NMOS'].notna()]
+                    if not mos_df.empty:
+                        for c in ['GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS']:
+                            if c in mos_df.columns:
+                                mos_df[c] = pd.to_numeric(mos_df[c], errors='coerce').fillna(0)
+
+                        mos_df = mos_df.sort_values('NMOS', ascending=True).reset_index(drop=True)
+                        split_len = 40
+                        mos_df['Material_split'] = mos_df['Material Description'].apply(lambda x: '<br>'.join([str(x)[i:i + split_len] for i in range(0, len(str(x)), split_len)]))
+                        _lo_c, _hi_c = levels_for(mos_df['Material Description'])
+                        mos_df['NMOS_color'] = ["red" if x < 1 else "yellow" if x < lo_ else "green" if x <= hi_ else "skyblue"
+                                                for x, lo_, hi_ in zip(mos_df['NMOS'], _lo_c, _hi_c)]
+
+                        split_size = 10
+                        # One program selected -> one list (as before). Several programs -> grouped by program,
+                        # in the same order as the Program(s) selection, each sorted by NMOS.
+                        _multi_prog = len(selected_programs_list) > 1
+                        if _multi_prog:
+                            _prog_of_mat = {}
+                            for _pn in selected_programs_list:
+                                _pdf = (google_sheets or {}).get(_pn)
+                                if _pdf is None or 'Material Description' not in _pdf.columns:
+                                    continue
+                                for _m in _pdf['Material Description'].astype(str).str.strip():
+                                    _prog_of_mat.setdefault(_m, _pn)
+                            _mkeys = mos_df['Material Description'].astype(str).str.strip().map(_prog_of_mat)
+                            _groups = [(_pn, mos_df[_mkeys == _pn]) for _pn in selected_programs_list]
+                            if _mkeys.isna().any():
+                                _groups.append(("Other", mos_df[_mkeys.isna()]))
+                            _groups = [(_gl, _gd) for _gl, _gd in _groups if not _gd.empty]
+                        else:
+                            _groups = [(program_display, mos_df)]
+                        _chunks = []
+                        for _glabel, _gdf in _groups:
+                            for i in range(0, len(_gdf), split_size):
+                                _c = _gdf.iloc[i:i + split_size].copy().iloc[::-1].reset_index(drop=True)
+                                _chunks.append((_glabel, _c, i + 1, i + len(_c)))
+                        _prev_group = None
+                        for _glabel, df_chunk, original_start, original_end in _chunks:
+                            if _multi_prog and _glabel != _prev_group:
+                                st.markdown(f"#### 📦 {_glabel}")
+                            _prev_group = _glabel
+                            fig = go.Figure()
+                            fig.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['NMOS'], name='NMOS', orientation='h', marker=dict(color=df_chunk['NMOS_color']), text=df_chunk['NMOS'].apply(lambda x: f"{x:.1f}" if pd.notna(x) else ""), textposition='inside', textfont_size=12, hovertemplate='NMOS: %{x:.1f} months<extra></extra>'))
+
+                            pipeline_traces = [('GIT_MOS', 'cyan', 'GIT MOS'), ('LC_MOS', 'plum', 'LC MOS'), ('WB_MOS', 'gray', 'WB MOS'), ('TMD_MOS', 'orange', 'TMD MOS')]
+                            for col, color, label in pipeline_traces:
+                                if col in df_chunk.columns and (df_chunk[col] > 0).any():
+                                    fig.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk[col], name=label, orientation='h', marker_color=color, text=df_chunk[col].apply(lambda x: f"{x:.1f}" if x > 0 else ""), textposition='inside', textfont_size=12, hovertemplate=f'{label}: %{{x:.1f}} months<extra></extra>'))
+
+                            if 'TMOS' in df_chunk.columns:
+                                fig.add_trace(go.Scatter(y=df_chunk['Material_split'], x=df_chunk['TMOS'], mode='text', text=df_chunk['TMOS'].apply(lambda x: f"TMOS: {x:.2f}" if x > 0 else ""), textposition='middle right', showlegend=False, textfont_size=12))
+
+                            chart_title = f'{_glabel} Stock Status - National and Pipeline (Medicines {original_start}-{original_end})'
+                            fig.update_layout(barmode='stack', title=chart_title, xaxis_title='Months of Stock', yaxis_title='Material Description', height=max(500, 35 * len(df_chunk)), showlegend=True, legend=dict(orientation="v", yanchor="bottom", y=1.02, xanchor="right", x=1), margin=dict(l=20, r=120, t=60, b=20))
+                            st.plotly_chart(fig, use_container_width=True)
+            except Exception as e:
+                st.error(f"Error creating MOS chart: {e}")
+
+            try:
+                if all(col in df_filtered.columns for col in ['Hubs', 'Head Office', 'NSOH', 'Material Description']):
+                    hubs_vals = pd.to_numeric(df_filtered['Hubs'], errors='coerce').fillna(0)
+                    ho_vals = pd.to_numeric(df_filtered['Head Office'], errors='coerce').fillna(0)
+                    nsoh_vals = pd.to_numeric(df_filtered['NSOH'], errors='coerce')
+                    valid_nsoh_mask = nsoh_vals.notna() & (nsoh_vals > 0)
+                    if valid_nsoh_mask.any():
+                        valid_indices = valid_nsoh_mask[valid_nsoh_mask].index
+                        hubs_vals_valid = hubs_vals[valid_indices]
+                        ho_vals_valid = ho_vals[valid_indices]
+                        nsoh_vals_valid = nsoh_vals[valid_indices]
+                        materials_valid = df_filtered.loc[valid_indices, 'Material Description']
+                        hubs_pct = (hubs_vals_valid / nsoh_vals_valid * 100).fillna(0)
+                        ho_pct = (ho_vals_valid / nsoh_vals_valid * 100).fillna(0)
+                        nsoh_formatted = nsoh_vals_valid.apply(lambda x: f"{x:,.0f}")
+                        bar_df = pd.DataFrame({'Material Description': materials_valid, 'Hubs%': hubs_pct, 'Head Office%': ho_pct, 'NSOH_display': nsoh_formatted}).reset_index(drop=True)
+                        bar_df = bar_df.sort_values('Hubs%')
+                        bar_df['Material_split'] = bar_df['Material Description'].apply(lambda x: '<br>'.join([str(x)[i:i + 25] for i in range(0, len(str(x)), 25)]))
+                        n = 11
+                        for i in range(0, len(bar_df), n):
+                            df_chunk = bar_df.iloc[i:i + n]
+                            fig_bar = go.Figure()
+                            fig_bar.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['Hubs%'], name='Hubs%', orientation='h', marker_color='skyblue', text=df_chunk['Hubs%'].apply(lambda x: f"{x:.1f}%" if x > 0 else ""), textposition='inside', textfont_size=12))
+                            fig_bar.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['Head Office%'], name='Head Office%', orientation='h', marker_color='orange', text=df_chunk['Head Office%'].apply(lambda x: f"{x:.1f}%" if x > 0 else ""), textposition='inside', textfont_size=12))
+                            for idx, row in df_chunk.iterrows():
+                                fig_bar.add_annotation(x=row['Hubs%'] + row['Head Office%'] + 2, y=row['Material_split'], text=f"NSOH: {row['NSOH_display']}", showarrow=False, font=dict(size=12), xanchor='left', yanchor='middle')
+                            fig_bar.update_layout(barmode='stack', title=f'{program_display} Stock Distribution - Hubs vs Head Office (Materials {i + 1}-{i + len(df_chunk)})', xaxis_title='Percentage of NSOH (%)', yaxis_title='Material Description', xaxis={'range': [0, 120]}, height=max(600, 40 * len(df_chunk)), margin=dict(r=150))
+                            st.plotly_chart(fig_bar, use_container_width=True)
+                    else:
+                        st.info("No materials with valid NSOH (>0) to display.")
+            except Exception:
+                pass
+        else:
+            st.info("No data available for KPI calculations.")
+
+        st.markdown("---")
+        # Initialize other variables
+        total_cv_materials = 0
+        low_variation = 0
+        moderate_variation = 0
+        high_variation = 0
+        low_pct = 0
+        mod_pct = 0
+        high_pct = 0
+        top_branch = "N/A"
+        bottom_branch = "N/A"
+        top_score = 0
+        bottom_score = 0
+        top_program = "N/A"
+        bottom_program = "N/A"
+        top_program_score = 0
+        bottom_program_score = 0
+
+        # SECTION 4: HUBS DISTRIBUTION
+        st.markdown("---")
+        st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📍 Stock Distribution Across Hubs by MOS</h2>", unsafe_allow_html=True)
+
+        if 'CV Category' in df_filtered.columns and not df_filtered.empty:
+            cv_counts = df_filtered['CV Category'].value_counts()
+            total_cv_materials = len(df_filtered[df_filtered['CV Category'] != 'Unknown'])
+
+            low_variation = cv_counts.get('Low variation', 0)
+            moderate_variation = cv_counts.get('Moderate variation', 0)
+            high_variation = cv_counts.get('High variation', 0)
+
+            if total_cv_materials > 0:
+                low_pct = (low_variation / total_cv_materials * 100)
+                mod_pct = (moderate_variation / total_cv_materials * 100)
+                high_pct = (high_variation / total_cv_materials * 100)
+
+            col1, col2, col3, col4 = st.columns(4)
+            with col1:
+                st.metric("📊 Total Materials", total_cv_materials)
+            with col2:
+                st.metric("🟢 Low Variation (<50%)", f"{low_variation} ({low_pct:.1f}%)")
+            with col3:
+                st.metric("🟡 Moderate Variation (50-100%)", f"{moderate_variation} ({mod_pct:.1f}%)")
+            with col4:
+                st.metric("🔴 High Variation (>100%)", f"{high_variation} ({high_pct:.1f}%)")
+        else:
+            st.info("CV Category data not available")
+
+        # SECTION 5: BRANCH RANKING
+        st.markdown("---")
+        st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>🏆 Branch Ranking</h2>", unsafe_allow_html=True)
+        st.caption("Availability = materials with HMOS ≥ 0.5 (at least 2 weeks of stock)")
+        st.caption("Ranking based on: Availability Score (0-4) + Avg HMOS Score (0-2) + Stock-out Score (0-3) = Max 9 points")
+
+        if branch_amc_data is not None and not branch_amc_data.empty and not df.empty:
+            branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
+            amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
+            rankings = []
+
+            for amc_branch in amc_branch_cols:
+                stock_col = None
+                for bc in branch_stock_cols:
+                    if amc_branch == bc:
+                        stock_col = bc
+                        break
+
+                if stock_col and stock_col in df.columns and amc_branch in branch_amc_data.columns:
+                    try:
+                        merged = pd.merge(
+                            df[['Material Description', stock_col]].dropna(subset=['Material Description']), 
+                            branch_amc_data[['Material Description', amc_branch]].dropna(subset=['Material Description']), 
+                            on='Material Description', 
+                            how='inner'
+                        )
+
+                        if not merged.empty:
+                            stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
+                            amc_values = pd.to_numeric(merged[amc_branch + '_y'], errors='coerce').fillna(1)
+                            amc_values = amc_values.replace(0, 1)
+                            branch_hmos = (stock_values / amc_values).values
+
+                            Availability_count = np.sum(branch_hmos >= 0.5)
+                            total_materials_branch = len(branch_hmos)
+                            valid_hmos = branch_hmos[branch_hmos > 0]
+                            avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
+                            stock_out_materials = total_materials_branch - Availability_count
+
+                            if total_materials_branch > 0:
+                                Availability_pct = (Availability_count / total_materials_branch * 100)
+                                if Availability_pct == 100:
+                                    Availability_points = 4
+                                elif Availability_pct >= 85:
+                                    Availability_points = 3
+                                elif Availability_pct >= 75:
+                                    Availability_points = 2
+                                elif Availability_pct >= 55:
+                                    Availability_points = 1
+                                else:
+                                    Availability_points = 0
+                            else:
+                                Availability_points = 0
+
+                            if 2 <= avg_hmos <= 4:
+                                hmos_points = 2
+                            elif (1 <= avg_hmos < 2) or (4 < avg_hmos <= 6):
+                                hmos_points = 1
+                            else:
+                                hmos_points = 0
+
+                            if stock_out_materials <= 10:
+                                stockout_points = 3
+                            elif stock_out_materials <= 20:
+                                stockout_points = 2
+                            else:
+                                stockout_points = 0
+
+                            total_score = Availability_points + hmos_points + stockout_points
+
+                            rankings.append({
+                                'Branch': amc_branch,
+                                'Total Score': total_score
+                            })
+                    except Exception:
+                        continue
+
+            if rankings:
+                rankings_df = pd.DataFrame(rankings).sort_values('Total Score', ascending=False)
+                top_branch = rankings_df.iloc[0]['Branch']
+                bottom_branch = rankings_df.iloc[-1]['Branch']
+                top_score = rankings_df.iloc[0]['Total Score']
+                bottom_score = rankings_df.iloc[-1]['Total Score']
+
+                col1, col2 = st.columns(2)
+                with col1:
+                    st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🏆 TOP BRANCH</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_branch}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {top_score}/9 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+                with col2:
+                    st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM BRANCH</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_branch}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_score}/9 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+            else:
+                st.info("No branch ranking data available")
+        else:
+            st.info("Branch AMC data not available for ranking")
+
+        # SECTION 6: PROGRAM PERFORMANCE
+        st.markdown("---")
+        st.markdown("<h2 style='font-size: 28px; font-weight: bold;'>📊 Program Performance</h2>", unsafe_allow_html=True)
+        st.caption("Ranking based on: Availability (100%=1), SAP (≥65%=1), Stock-out Rate (0%=1), Overstock Rate (0%=1), Avg NMOS (6-18 months; vaccines 4-10 = 1) = Max 5 points")
+
+        if google_sheets and len(google_sheets) > 0 and not df.empty:
+            program_metrics = []
+            for program_name, program_df in google_sheets.items():
+                if program_df.empty or 'Material Description' not in program_df.columns:
+                    continue
+
+                merged = program_df[['Material Description']].merge(
+                    df[['Material Description', 'NMOS']], on='Material Description', how='left'
+                )
+                nmos_values = pd.to_numeric(merged['NMOS'], errors='coerce').dropna()
+
+                if len(nmos_values) > 0:
+                    composite_score = 0
+                    Availability_prog = (nmos_values > 1).mean() * 100
+                    if Availability_prog == 100:
+                        composite_score += 1
+                    sap_prog = nmos_range_stats(merged)[0]
+                    if sap_prog >= 65:
+                        composite_score += 1
+                    stock_out_rate = (nmos_values < 1).mean() * 100
+                    if stock_out_rate == 0:
+                        composite_score += 1
+                    overstock_rate = nmos_range_stats(merged)[1]
+                    if overstock_rate == 0:
+                        composite_score += 1
+                    avg_nmos_prog = nmos_values.mean()
+                    _lo_p, _hi_p = program_levels(program_name)
+                    if _lo_p <= avg_nmos_prog <= _hi_p:
+                        composite_score += 1
+
+                    program_metrics.append({
+                        'Program': program_name,
+                        'Composite Score': composite_score
+                    })
+
+            if program_metrics:
+                prog_df = pd.DataFrame(program_metrics).sort_values('Composite Score', ascending=False)
+                top_program = prog_df.iloc[0]['Program']
+                bottom_program = prog_df.iloc[-1]['Program']
+                top_program_score = prog_df.iloc[0]['Composite Score']
+                bottom_program_score = prog_df.iloc[-1]['Composite Score']
+
+                col1, col2 = st.columns(2)
+                with col1:
+                    st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>🥇 TOP PROGRAM</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{top_program}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {top_program_score}/5 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+                with col2:
+                    st.markdown(f"""
+                <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 20px; color: white; text-align: center;'>
+                    <h3 style='margin:0; font-size: 16px; opacity:0.9'>📉 BOTTOM PROGRAM</h3>
+                    <p style='margin: 10px 0 0 0; font-size: 28px; font-weight: bold;'>{bottom_program}</p>
+                    <p style='margin: 0; font-size: 14px;'>Score: {bottom_program_score}/5 points</p>
+                </div>
+                """, unsafe_allow_html=True)
+            else:
+                st.info("No program data available for comparison")
+        else:
+            st.info("Google Sheets data not available for program comparison")
+
 
 
    # ---------------------------------------------------
-# TAB 1 - Stock Status Table
+# TAB 2 - Stock Status Report
 # ---------------------------------------------------
 with tab1:
     if _tab_open(tab1):
-        st.markdown("<h3 style='font-size: 28px; font-weight: bold; font-family: Times New Roman;'>Complete Stock Status Table</h3>", unsafe_allow_html=True)
+        st.markdown("<h3 style='font-size: 28px; font-weight: bold; font-family: Times New Roman;'>Stock Status Report</h3>", unsafe_allow_html=True)
 
         if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns:
             search_query = st.text_input(
@@ -6684,8 +6069,7 @@ with tab1:
             )
 
             if search_query != st.session_state.search_query:
-                st.session_state.search_query = search_query
-                st.rerun()
+                st.session_state.search_query = search_query     # same run continues: no second full rerun
 
             search_df = display_df_filtered.copy()
 
@@ -6837,608 +6221,613 @@ with tab1:
             st.markdown("---")
             st.markdown("<h4 style='font-size: 20px; font-weight: bold; font-family: Times New Roman;'>📥 Download Report</h4>", unsafe_allow_html=True)
 
-            from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+            _rep_sig = (tuple(selected_programs_list), bool(show_all_programs), subcategory_filter,
+                        tuple(material_filter or ()), tuple(status_filter or ()), tuple(risk_type_filter or ()),
+                        len(df_filtered), st.session_state.get("data_timestamp"))
+            st.caption("The Excel report is built on demand so searching and switching sections stay fast.")
+            if st.button("⚙️ Prepare Excel report", key="prep_report_btn", use_container_width=True):
+                with st.spinner("Building the Excel report..."):
+                    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
-            try:
-                from openpyxl.worksheet.errors import IgnoredError
-                _HAS_IGNORED_ERRORS = True
-            except Exception:
-                IgnoredError = None
-                _HAS_IGNORED_ERRORS = False
+                    try:
+                        from openpyxl.worksheet.errors import IgnoredError
+                        _HAS_IGNORED_ERRORS = True
+                    except Exception:
+                        IgnoredError = None
+                        _HAS_IGNORED_ERRORS = False
 
-            # ------------------------------------------------------------------
-            # 1) Determine report_columns (Material Description → TMOS)
-            # ------------------------------------------------------------------
-            report_columns = []
-            if 'Material Description' in df_filtered.columns:
-                report_columns.append('Material Description')
+                    # ------------------------------------------------------------------
+                    # 1) Determine report_columns (Material Description → TMOS)
+                    # ------------------------------------------------------------------
+                    report_columns = []
+                    if 'Material Description' in df_filtered.columns:
+                        report_columns.append('Material Description')
 
-            all_columns = list(df_filtered.columns)
+                    all_columns = list(df_filtered.columns)
 
-            columns_to_exclude = ['Stock Status', 'Risk of Stock', 'Hubs%', 'Head Office%',
-                                  'Distr. Gap', 'CV (%)', 'CV Category', 'Has Expiry Risk',
-                                  'Expiry Risk Details', 'Assigned Subcategory', 'Risk Type', 'DOS',
-                                  'GF_MOS', 'GF_Qty']
+                    columns_to_exclude = ['Stock Status', 'Risk of Stock', 'Hubs%', 'Head Office%',
+                                          'Distr. Gap', 'CV (%)', 'CV Category', 'Has Expiry Risk',
+                                          'Expiry Risk Details', 'Assigned Subcategory', 'Risk Type', 'DOS',
+                                          'GF_MOS', 'GF_Qty']
 
-            if 'Material Description' in all_columns and 'TMOS' in all_columns:
-                mat_index = all_columns.index('Material Description')
-                tmos_index = all_columns.index('TMOS')
-                all_cols_between = all_columns[mat_index:tmos_index + 1]
+                    if 'Material Description' in all_columns and 'TMOS' in all_columns:
+                        mat_index = all_columns.index('Material Description')
+                        tmos_index = all_columns.index('TMOS')
+                        all_cols_between = all_columns[mat_index:tmos_index + 1]
 
-                if 'AMC' in all_cols_between and 'NMOS' in all_cols_between:
-                    for col in all_cols_between:
-                        if col not in columns_to_exclude:
-                            report_columns.append(col)
-                    if 'AMC' in report_columns:
-                        amc_pos = report_columns.index('AMC')
-                        report_columns.insert(amc_pos + 1, 'NMOS')
-                else:
-                    for col in all_cols_between:
-                        if col not in columns_to_exclude:
-                            report_columns.append(col)
-            else:
-                for col in all_columns:
-                    if col not in columns_to_exclude:
-                        report_columns.append(col)
+                        if 'AMC' in all_cols_between and 'NMOS' in all_cols_between:
+                            for col in all_cols_between:
+                                if col not in columns_to_exclude:
+                                    report_columns.append(col)
+                            if 'AMC' in report_columns:
+                                amc_pos = report_columns.index('AMC')
+                                report_columns.insert(amc_pos + 1, 'NMOS')
+                        else:
+                            for col in all_cols_between:
+                                if col not in columns_to_exclude:
+                                    report_columns.append(col)
+                    else:
+                        for col in all_columns:
+                            if col not in columns_to_exclude:
+                                report_columns.append(col)
 
-            report_columns = [c for c in dict.fromkeys(report_columns) if c not in ('GF_MOS', 'GF_Qty')]
-            if 'Material Description' in report_columns:
-                report_columns.remove('Material Description')
-                report_columns.insert(0, 'Material Description')
+                    report_columns = [c for c in dict.fromkeys(report_columns) if c not in ('GF_MOS', 'GF_Qty')]
+                    if 'Material Description' in report_columns:
+                        report_columns.remove('Material Description')
+                        report_columns.insert(0, 'Material Description')
 
-            # ------------------------------------------------------------------
-            # 2) Column classification
-            # ------------------------------------------------------------------
-            TEXT_COLUMNS  = {'Material Description', 'Status', 'Expiry'}
-            PO_COLUMNS    = {'GIT_PO', 'LC_PO', 'WB_PO', 'TMD_PO'}
-            FLOAT_COLUMNS = {'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS', 'GF_MOS'}
+                    # ------------------------------------------------------------------
+                    # 2) Column classification
+                    # ------------------------------------------------------------------
+                    TEXT_COLUMNS  = {'Material Description', 'Status', 'Expiry'}
+                    PO_COLUMNS    = {'GIT_PO', 'LC_PO', 'WB_PO', 'TMD_PO'}
+                    FLOAT_COLUMNS = {'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS', 'GF_MOS'}
 
-            BRANCH_COLUMNS = {c for c in report_columns if 'Branch' in c}
+                    BRANCH_COLUMNS = {c for c in report_columns if 'Branch' in c}
 
-            FIXED_WIDTHS = {
-                'Expiry': 48,
-                'Status': 50,
-            }
-            MD_WIDTH = 32
+                    FIXED_WIDTHS = {
+                        'Expiry': 48,
+                        'Status': 50,
+                    }
+                    MD_WIDTH = 32
 
-            # ------------------------------------------------------------------
-            # 3) Build clean data
-            # ------------------------------------------------------------------
-            def _is_subcategory_header(material):
-                if not isinstance(material, str):
-                    return False
-                for parent, meta in PROGRAM_HIERARCHY.items():
-                    if material.strip() in meta.get("subcategories", []):
-                        return True
-                return False
+                    # ------------------------------------------------------------------
+                    # 3) Build clean data
+                    # ------------------------------------------------------------------
+                    def _is_subcategory_header(material):
+                        if not isinstance(material, str):
+                            return False
+                        for parent, meta in PROGRAM_HIERARCHY.items():
+                            if material.strip() in meta.get("subcategories", []):
+                                return True
+                        return False
 
-            def _clean_text(s):
-                if s is None:
-                    return None
-                try:
-                    if pd.isna(s):
-                        return None
-                except Exception:
-                    pass
-                s = str(s).strip().lstrip("'\"")
-                if s == "" or s.lower() == "nan":
-                    return None
-                if s.endswith(".0") and s[:-2].replace(".", "", 1).replace(",", "").isdigit():
-                    s = s[:-2]
-                return s
+                    def _clean_text(s):
+                        if s is None:
+                            return None
+                        try:
+                            if pd.isna(s):
+                                return None
+                        except Exception:
+                            pass
+                        s = str(s).strip().lstrip("'\"")
+                        if s == "" or s.lower() == "nan":
+                            return None
+                        if s.endswith(".0") and s[:-2].replace(".", "", 1).replace(",", "").isdigit():
+                            s = s[:-2]
+                        return s
 
-            def _stack_pos(val):
-                """Return PO value:
+                    def _stack_pos(val):
+                        """Return PO value:
                - Single PO       -> integer (real number, no triangle, no decimals)
                - Multiple POs    -> text, one PO per line (forced-text to avoid triangle)
             """
-                if val is None:
-                    return None
-                try:
-                    if pd.isna(val):
-                        return None
-                except Exception:
-                    pass
+                        if val is None:
+                            return None
+                        try:
+                            if pd.isna(val):
+                                return None
+                        except Exception:
+                            pass
 
-                s = str(val).strip().lstrip("'\"")
-                if s == "" or s.lower() == "nan":
-                    return None
+                        s = str(val).strip().lstrip("'\"")
+                        if s == "" or s.lower() == "nan":
+                            return None
 
-                parts = re.split(r"[,\;\|\n]+", s)
-                cleaned = []
-                for p in parts:
-                    p = p.strip().lstrip("'\"")
-                    if not p:
-                        continue
-                    if p.endswith(".0") and p[:-2].replace(".", "", 1).isdigit():
-                        p = p[:-2]
-                    cleaned.append(p)
-
-                if not cleaned:
-                    return None
-
-                # Single PO → store as integer (real number, no triangle, no float)
-                if len(cleaned) == 1:
-                    try:
-                        return int(cleaned[0])
-                    except ValueError:
-                        return cleaned[0]
-
-                # Multiple POs → stacked text with forced-text marker
-                return "'" + "\n".join(cleaned)
-
-            def _coerce_value(col, val):
-                if val is None:
-                    return None
-                try:
-                    if pd.isna(val):
-                        return None
-                except Exception:
-                    pass
-
-                if col in PO_COLUMNS:
-                    return _stack_pos(val)
-                if col in TEXT_COLUMNS:
-                    return _clean_text(val)
-
-                s = str(val).replace(",", "").strip()
-                if s == "" or s.lower() == "nan":
-                    return None
-                try:
-                    num = float(s)
-                except Exception:
-                    return None
-
-                if col in FLOAT_COLUMNS:
-                    return round(num, 2)
-                return int(round(num))
-
-            def _clean_sheet_df(df_part):
-                df_out = df_part[report_columns].copy()
-                for col in df_out.columns:
-                    df_out[col] = df_out[col].apply(lambda v: _coerce_value(col, v))
-                return df_out
-
-            def _build_ordered_materials(program_name):
-                if program_name not in google_sheets:
-                    return []
-                prog_df = google_sheets[program_name]
-                if prog_df.empty or 'Material Description' not in prog_df.columns:
-                    return []
-                subcats = PROGRAM_HIERARCHY.get(program_name, {}).get("subcategories", [])
-                ordered = []
-                current_sub = None
-                for mat in prog_df['Material Description'].dropna().tolist():
-                    mat_str = str(mat).strip()
-                    if mat_str in subcats:
-                        current_sub = mat_str
-                    else:
-                        ordered.append((current_sub, mat_str))
-                return ordered
-
-            SUBCAT_PALETTE = [
-                "1F4E78", "2E75B6", "7030A0", "C00000",
-                "BF8F00", "375623", "833C00", "203864",
-            ]
-
-            TITLE_FILL  = PatternFill("solid", fgColor="1A5276")
-            HEADER_FILL = PatternFill("solid", fgColor="2E75B6")
-            BAND_FILL   = PatternFill("solid", fgColor="F2F7FB")
-
-            TITLE_FONT  = Font(name="Times New Roman", size=14, bold=True, color="FFFFFF")
-            HEADER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
-            SUBCAT_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
-            DATA_FONT   = Font(name="Times New Roman", size=12, color="1F2A38")
-
-            thin = Side(border_style="thin", color="B8C6D6")
-            BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-            LEFT_WRAP_TOP = Alignment(horizontal="left", vertical="top", wrap_text=True)
-
-            def _branch_header_text(name):
-                if name not in BRANCH_COLUMNS:
-                    return name
-                parts = name.rsplit(" ", 1)
-                if len(parts) == 2:
-                    return parts[0] + "\n" + parts[1]
-                return name
-
-            # ------------------------------------------------------------------
-            # 4) Build {sheet_name: rows}
-            # ------------------------------------------------------------------
-            sheets_to_write = {}
-
-            def _build_sheet_rows(program_name, filtered_df):
-                ordered_mats = _build_ordered_materials(program_name)
-                if not ordered_mats:
-                    clean = _clean_sheet_df(filtered_df)
-                    return [("header", None)] + [("data", r) for _, r in clean.iterrows()]
-                clean_df = _clean_sheet_df(filtered_df)
-                clean_df = clean_df.set_index('Material Description', drop=False)
-                rows = [("header", None)]
-                current_sub_emitted = None
-                for subcat, material in ordered_mats:
-                    if material not in clean_df.index:
-                        continue
-                    if subcat and subcat != current_sub_emitted:
-                        rows.append(("subcategory", subcat))
-                        current_sub_emitted = subcat
-                    matches = clean_df.loc[[material]]
-                    if isinstance(matches, pd.DataFrame):
-                        for _, r in matches.iterrows():
-                            rows.append(("data", r))
-                    else:
-                        rows.append(("data", matches))
-                return rows
-
-            if show_all_programs or len(selected_programs_list) == 0:
-                ordered_programs = list(PROGRAM_ORDER_LIST) + [
-                    p for p in google_sheets.keys() if p not in PROGRAM_ORDER_LIST
-                ]
-                for prog_name in ordered_programs:
-                    if prog_name not in google_sheets:
-                        continue
-                    prog_sheet_df = google_sheets[prog_name]
-                    if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
-                        continue
-                    prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
-                    prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
-                    prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
-                    if prog_filtered.empty:
-                        continue
-                    sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
-
-            elif len(selected_programs_list) == 1:
-                prog_name = selected_programs_list[0]
-                sheet_label = prog_name
-                if subcategory_filter != "All":
-                    sheet_label = f"{prog_name} - {subcategory_filter}"
-                if prog_name in google_sheets:
-                    sheets_to_write[sheet_label] = _build_sheet_rows(prog_name, df_filtered)
-                else:
-                    clean = _clean_sheet_df(df_filtered)
-                    sheets_to_write[sheet_label] = [("header", None)] + [("data", r) for _, r in clean.iterrows()]
-
-            else:
-                for prog_name in selected_programs_list:
-                    if prog_name not in google_sheets:
-                        continue
-                    prog_sheet_df = google_sheets[prog_name]
-                    if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
-                        continue
-                    prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
-                    prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
-                    prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
-                    if prog_filtered.empty:
-                        continue
-                    sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
-
-            # ------------------------------------------------------------------
-            # 5) Descriptive file label
-            # ------------------------------------------------------------------
-            if show_all_programs or len(selected_programs_list) == 0:
-                file_label = "All Programs"
-            elif len(selected_programs_list) == 1:
-                file_label = selected_programs_list[0]
-                if subcategory_filter != "All":
-                    file_label = f"{file_label} - {subcategory_filter}"
-            elif len(selected_programs_list) == 2:
-                file_label = f"{selected_programs_list[0]} and {selected_programs_list[1]}"
-            else:
-                file_label = ", ".join(selected_programs_list[:-1]) + f" and {selected_programs_list[-1]}"
-
-            safe_file_label = re.sub(r'[\[\]:\*\?/\\]', '', file_label).strip()
-            safe_file_label = re.sub(r'\s+', ' ', safe_file_label)
-
-            file_name = (
-                f"{safe_file_label} Medicines Monthly National and Pipeline Stock Status Report "
-            f"{datetime.now().strftime('%Y%m%d')}.xlsx"
-            )
-
-            # ------------------------------------------------------------------
-            # 6) Compute column widths
-            # ------------------------------------------------------------------
-            def _compute_col_widths(sheets_map):
-                widths = {}
-                for col in report_columns:
-                    if col in FIXED_WIDTHS:
-                        widths[col] = FIXED_WIDTHS[col]
-                        continue
-                    if col == 'Material Description':
-                        widths[col] = MD_WIDTH
-                        continue
-                    if col in PO_COLUMNS:
-                        widths[col] = 14
-                        continue
-                    if col in BRANCH_COLUMNS:
-                        widths[col] = 14
-                        continue
-                    if col in FLOAT_COLUMNS:
-                        widths[col] = 12
-                        continue
-
-                    header_len = len(str(col))
-                    max_val_len = 0
-                    for _sheet, rows in sheets_map.items():
-                        for rt, payload in rows:
-                            if rt != "data":
+                        parts = re.split(r"[,\;\|\n]+", s)
+                        cleaned = []
+                        for p in parts:
+                            p = p.strip().lstrip("'\"")
+                            if not p:
                                 continue
-                            v = payload[col] if col in payload.index else None
-                            if v is None:
-                                continue
+                            if p.endswith(".0") and p[:-2].replace(".", "", 1).isdigit():
+                                p = p[:-2]
+                            cleaned.append(p)
+
+                        if not cleaned:
+                            return None
+
+                        # Single PO → store as integer (real number, no triangle, no float)
+                        if len(cleaned) == 1:
                             try:
-                                if pd.isna(v):
-                                    continue
-                            except Exception:
-                                pass
-                            s = str(v)
-                            if s.strip() == "":
-                                continue
-                            for line in s.split("\n"):
-                                max_val_len = max(max_val_len, len(line))
+                                return int(cleaned[0])
+                            except ValueError:
+                                return cleaned[0]
 
-                    w = max(header_len, max_val_len) + 2
-                    widths[col] = min(max(w, 10), 30)
+                        # Multiple POs → stacked text with forced-text marker
+                        return "'" + "\n".join(cleaned)
 
-                return widths
+                    def _coerce_value(col, val):
+                        if val is None:
+                            return None
+                        try:
+                            if pd.isna(val):
+                                return None
+                        except Exception:
+                            pass
 
-            COL_WIDTHS = _compute_col_widths(sheets_to_write)
+                        if col in PO_COLUMNS:
+                            return _stack_pos(val)
+                        if col in TEXT_COLUMNS:
+                            return _clean_text(val)
 
-            # ------------------------------------------------------------------
-            # 7) Write workbook
-            # ------------------------------------------------------------------
-            if not sheets_to_write:
-                st.warning("⚠️ No data available to generate the report. Please adjust your filters.")
-            else:
-                output = BytesIO()
-                try:
-                    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-                        pd.DataFrame().to_excel(writer, sheet_name="__tmp__", index=False)
-                        del writer.book["__tmp__"]
+                        s = str(val).replace(",", "").strip()
+                        if s == "" or s.lower() == "nan":
+                            return None
+                        try:
+                            num = float(s)
+                        except Exception:
+                            return None
 
-                        used_names = set()
-                        n_cols = len(report_columns)
-                        last_col_letter = get_column_letter(n_cols)
+                        if col in FLOAT_COLUMNS:
+                            return round(num, 2)
+                        return int(round(num))
 
-                        col_formats = {}
-                        for col in report_columns:
-                            if col in PO_COLUMNS or col in TEXT_COLUMNS:
-                                col_formats[col] = "@"
-                            elif col in FLOAT_COLUMNS:
-                                col_formats[col] = "#,##0.00"
+                    def _clean_sheet_df(df_part):
+                        df_out = df_part[report_columns].copy()
+                        for col in df_out.columns:
+                            df_out[col] = df_out[col].apply(lambda v: _coerce_value(col, v))
+                        return df_out
+
+                    def _build_ordered_materials(program_name):
+                        if program_name not in google_sheets:
+                            return []
+                        prog_df = google_sheets[program_name]
+                        if prog_df.empty or 'Material Description' not in prog_df.columns:
+                            return []
+                        subcats = PROGRAM_HIERARCHY.get(program_name, {}).get("subcategories", [])
+                        ordered = []
+                        current_sub = None
+                        for mat in prog_df['Material Description'].dropna().tolist():
+                            mat_str = str(mat).strip()
+                            if mat_str in subcats:
+                                current_sub = mat_str
                             else:
-                                col_formats[col] = "#,##0"
+                                ordered.append((current_sub, mat_str))
+                        return ordered
 
-                        po_col_letters = [
-                            get_column_letter(report_columns.index(c) + 1)
-                            for c in report_columns if c in PO_COLUMNS
+                    SUBCAT_PALETTE = [
+                        "1F4E78", "2E75B6", "7030A0", "C00000",
+                        "BF8F00", "375623", "833C00", "203864",
+                    ]
+
+                    TITLE_FILL  = PatternFill("solid", fgColor="1A5276")
+                    HEADER_FILL = PatternFill("solid", fgColor="2E75B6")
+                    BAND_FILL   = PatternFill("solid", fgColor="F2F7FB")
+
+                    TITLE_FONT  = Font(name="Times New Roman", size=14, bold=True, color="FFFFFF")
+                    HEADER_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+                    SUBCAT_FONT = Font(name="Times New Roman", size=12, bold=True, color="FFFFFF")
+                    DATA_FONT   = Font(name="Times New Roman", size=12, color="1F2A38")
+
+                    thin = Side(border_style="thin", color="B8C6D6")
+                    BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+                    LEFT_WRAP_TOP = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+                    def _branch_header_text(name):
+                        if name not in BRANCH_COLUMNS:
+                            return name
+                        parts = name.rsplit(" ", 1)
+                        if len(parts) == 2:
+                            return parts[0] + "\n" + parts[1]
+                        return name
+
+                    # ------------------------------------------------------------------
+                    # 4) Build {sheet_name: rows}
+                    # ------------------------------------------------------------------
+                    sheets_to_write = {}
+
+                    def _build_sheet_rows(program_name, filtered_df):
+                        ordered_mats = _build_ordered_materials(program_name)
+                        if not ordered_mats:
+                            clean = _clean_sheet_df(filtered_df)
+                            return [("header", None)] + [("data", r) for _, r in clean.iterrows()]
+                        clean_df = _clean_sheet_df(filtered_df)
+                        clean_df = clean_df.set_index('Material Description', drop=False)
+                        rows = [("header", None)]
+                        current_sub_emitted = None
+                        for subcat, material in ordered_mats:
+                            if material not in clean_df.index:
+                                continue
+                            if subcat and subcat != current_sub_emitted:
+                                rows.append(("subcategory", subcat))
+                                current_sub_emitted = subcat
+                            matches = clean_df.loc[[material]]
+                            if isinstance(matches, pd.DataFrame):
+                                for _, r in matches.iterrows():
+                                    rows.append(("data", r))
+                            else:
+                                rows.append(("data", matches))
+                        return rows
+
+                    if show_all_programs or len(selected_programs_list) == 0:
+                        ordered_programs = list(PROGRAM_ORDER_LIST) + [
+                            p for p in google_sheets.keys() if p not in PROGRAM_ORDER_LIST
                         ]
-                        md_col_letter = get_column_letter(report_columns.index('Material Description') + 1) \
-                            if 'Material Description' in report_columns else None
-                        md_col_width = COL_WIDTHS.get('Material Description', MD_WIDTH)
+                        for prog_name in ordered_programs:
+                            if prog_name not in google_sheets:
+                                continue
+                            prog_sheet_df = google_sheets[prog_name]
+                            if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
+                                continue
+                            prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
+                            prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
+                            prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
+                            if prog_filtered.empty:
+                                continue
+                            sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
 
-                        for sheet_name, rows in sheets_to_write.items():
-                            safe_name = re.sub(r'[\[\]:\*\?/\\]', '_', str(sheet_name)).strip()
-                            safe_name = safe_name[:31] if safe_name else "Sheet"
-                            base_name = safe_name
-                            i = 1
-                            while safe_name in used_names:
-                                suffix = f"_{i}"
-                                safe_name = base_name[:31 - len(suffix)] + suffix
-                                i += 1
-                            used_names.add(safe_name)
+                    elif len(selected_programs_list) == 1:
+                        prog_name = selected_programs_list[0]
+                        sheet_label = prog_name
+                        if subcategory_filter != "All":
+                            sheet_label = f"{prog_name} - {subcategory_filter}"
+                        if prog_name in google_sheets:
+                            sheets_to_write[sheet_label] = _build_sheet_rows(prog_name, df_filtered)
+                        else:
+                            clean = _clean_sheet_df(df_filtered)
+                            sheets_to_write[sheet_label] = [("header", None)] + [("data", r) for _, r in clean.iterrows()]
 
-                            ws = writer.book.create_sheet(title=safe_name)
+                    else:
+                        for prog_name in selected_programs_list:
+                            if prog_name not in google_sheets:
+                                continue
+                            prog_sheet_df = google_sheets[prog_name]
+                            if prog_sheet_df.empty or 'Material Description' not in prog_sheet_df.columns:
+                                continue
+                            prog_materials = prog_sheet_df['Material Description'].dropna().tolist()
+                            prog_materials = [m for m in prog_materials if not _is_subcategory_header(m)]
+                            prog_filtered = df_filtered[df_filtered['Material Description'].isin(prog_materials)].copy()
+                            if prog_filtered.empty:
+                                continue
+                            sheets_to_write[prog_name] = _build_sheet_rows(prog_name, prog_filtered)
 
-                            # ---------- Row 1: Title ----------
-                            ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
-                            tcell = ws.cell(
-                                row=1, column=1,
-                                value=f"{sheet_name.upper()} — Medicines Monthly National and Pipeline Stock Status Report"
-                            )
-                            tcell.font = TITLE_FONT
-                            tcell.fill = TITLE_FILL
-                            tcell.alignment = LEFT_WRAP_TOP
-                            ws.row_dimensions[1].height = 30
+                    # ------------------------------------------------------------------
+                    # 5) Descriptive file label
+                    # ------------------------------------------------------------------
+                    if show_all_programs or len(selected_programs_list) == 0:
+                        file_label = "All Programs"
+                    elif len(selected_programs_list) == 1:
+                        file_label = selected_programs_list[0]
+                        if subcategory_filter != "All":
+                            file_label = f"{file_label} - {subcategory_filter}"
+                    elif len(selected_programs_list) == 2:
+                        file_label = f"{selected_programs_list[0]} and {selected_programs_list[1]}"
+                    else:
+                        file_label = ", ".join(selected_programs_list[:-1]) + f" and {selected_programs_list[-1]}"
 
-                            # ---------- Row 2: Column header ----------
-                            header_row_idx = 2
-                            for c_idx, col_name in enumerate(report_columns, start=1):
-                                display_name = _branch_header_text(col_name)
-                                cell = ws.cell(row=header_row_idx, column=c_idx, value=display_name)
-                                cell.font = HEADER_FONT
-                                cell.fill = HEADER_FILL
-                                cell.alignment = Alignment(
-                                    horizontal="left",
-                                    vertical="top",
-                                    wrap_text=True,
-                                    shrink_to_fit=False,
-                                )
-                                cell.border = BORDER
-                            ws.row_dimensions[header_row_idx].height = 50
+                    safe_file_label = re.sub(r'[\[\]:\*\?/\\]', '', file_label).strip()
+                    safe_file_label = re.sub(r'\s+', ' ', safe_file_label)
 
-                            # ---------- Rows 3+: Data ----------
-                            current_row = header_row_idx + 1
-                            data_band_index = 0
-                            subcat_color_idx = 0
+                    file_name = (
+                        f"{safe_file_label} Medicines Monthly National and Pipeline Stock Status Report "
+                    f"{datetime.now().strftime('%Y%m%d')}.xlsx"
+                    )
 
-                            for row_type, payload in rows:
-                                if row_type == "header":
-                                    continue
+                    # ------------------------------------------------------------------
+                    # 6) Compute column widths
+                    # ------------------------------------------------------------------
+                    def _compute_col_widths(sheets_map):
+                        widths = {}
+                        for col in report_columns:
+                            if col in FIXED_WIDTHS:
+                                widths[col] = FIXED_WIDTHS[col]
+                                continue
+                            if col == 'Material Description':
+                                widths[col] = MD_WIDTH
+                                continue
+                            if col in PO_COLUMNS:
+                                widths[col] = 14
+                                continue
+                            if col in BRANCH_COLUMNS:
+                                widths[col] = 14
+                                continue
+                            if col in FLOAT_COLUMNS:
+                                widths[col] = 12
+                                continue
 
-                                if row_type == "subcategory":
-                                    ws.merge_cells(start_row=current_row, start_column=1,
-                                                   end_row=current_row, end_column=n_cols)
-                                    cell = ws.cell(row=current_row, column=1, value=f"▶  {payload}")
-                                    color = SUBCAT_PALETTE[subcat_color_idx % len(SUBCAT_PALETTE)]
-                                    subcat_color_idx += 1
-                                    cell.fill = PatternFill("solid", fgColor=color)
-                                    cell.font = SUBCAT_FONT
-                                    cell.alignment = Alignment(horizontal="left", vertical="top",
-                                                               indent=1, wrap_text=False)
-                                    cell.border = BORDER
-                                    for c_idx in range(2, n_cols + 1):
-                                        ws.cell(row=current_row, column=c_idx).border = BORDER
-                                    ws.row_dimensions[current_row].height = 22
-                                    current_row += 1
-                                    data_band_index = 0
-                                    continue
-
-                                if row_type == "data":
-                                    r = payload
-                                    band_fill = BAND_FILL if data_band_index % 2 == 1 else None
-
-                                    # ---- estimate lines for each column ----
-                                    md_lines = 1
-                                    other_max_lines = 1
-                                    for col_name in report_columns:
-                                        val = r[col_name] if col_name in r.index else None
-                                        if val is None:
+                            header_len = len(str(col))
+                            max_val_len = 0
+                            for _sheet, rows in sheets_map.items():
+                                for rt, payload in rows:
+                                    if rt != "data":
+                                        continue
+                                    v = payload[col] if col in payload.index else None
+                                    if v is None:
+                                        continue
+                                    try:
+                                        if pd.isna(v):
                                             continue
-                                        try:
-                                            if pd.isna(val):
-                                                continue
-                                        except Exception:
-                                            pass
-                                        text = str(val)
-                                        if text.strip() == "":
-                                            continue
-                                        cw = COL_WIDTHS.get(col_name, 18)
-                                        total_lines = 0
-                                        for part in text.split("\n"):
-                                            total_lines += max(1, -(-len(part) // max(1, cw)))
-                                        if col_name == 'Material Description':
-                                            md_lines = max(md_lines, total_lines)
-                                        else:
-                                            other_max_lines = max(other_max_lines, total_lines)
+                                    except Exception:
+                                        pass
+                                    s = str(v)
+                                    if s.strip() == "":
+                                        continue
+                                    for line in s.split("\n"):
+                                        max_val_len = max(max_val_len, len(line))
 
-                                    estimated_lines = max(md_lines, other_max_lines)
-                                    needed_height = max(32, estimated_lines * 18)
+                            w = max(header_len, max_val_len) + 2
+                            widths[col] = min(max(w, 10), 30)
 
+                        return widths
+
+                    COL_WIDTHS = _compute_col_widths(sheets_to_write)
+
+                    # ------------------------------------------------------------------
+                    # 7) Write workbook
+                    # ------------------------------------------------------------------
+                    if not sheets_to_write:
+                        st.warning("⚠️ No data available to generate the report. Please adjust your filters.")
+                    else:
+                        output = BytesIO()
+                        try:
+                            with pd.ExcelWriter(output, engine='openpyxl') as writer:
+                                pd.DataFrame().to_excel(writer, sheet_name="__tmp__", index=False)
+                                del writer.book["__tmp__"]
+
+                                used_names = set()
+                                n_cols = len(report_columns)
+                                last_col_letter = get_column_letter(n_cols)
+
+                                col_formats = {}
+                                for col in report_columns:
+                                    if col in PO_COLUMNS or col in TEXT_COLUMNS:
+                                        col_formats[col] = "@"
+                                    elif col in FLOAT_COLUMNS:
+                                        col_formats[col] = "#,##0.00"
+                                    else:
+                                        col_formats[col] = "#,##0"
+
+                                po_col_letters = [
+                                    get_column_letter(report_columns.index(c) + 1)
+                                    for c in report_columns if c in PO_COLUMNS
+                                ]
+                                md_col_letter = get_column_letter(report_columns.index('Material Description') + 1) \
+                                    if 'Material Description' in report_columns else None
+                                md_col_width = COL_WIDTHS.get('Material Description', MD_WIDTH)
+
+                                for sheet_name, rows in sheets_to_write.items():
+                                    safe_name = re.sub(r'[\[\]:\*\?/\\]', '_', str(sheet_name)).strip()
+                                    safe_name = safe_name[:31] if safe_name else "Sheet"
+                                    base_name = safe_name
+                                    i = 1
+                                    while safe_name in used_names:
+                                        suffix = f"_{i}"
+                                        safe_name = base_name[:31 - len(suffix)] + suffix
+                                        i += 1
+                                    used_names.add(safe_name)
+
+                                    ws = writer.book.create_sheet(title=safe_name)
+
+                                    # ---------- Row 1: Title ----------
+                                    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
+                                    tcell = ws.cell(
+                                        row=1, column=1,
+                                        value=f"{sheet_name.upper()} — Medicines Monthly National and Pipeline Stock Status Report"
+                                    )
+                                    tcell.font = TITLE_FONT
+                                    tcell.fill = TITLE_FILL
+                                    tcell.alignment = LEFT_WRAP_TOP
+                                    ws.row_dimensions[1].height = 30
+
+                                    # ---------- Row 2: Column header ----------
+                                    header_row_idx = 2
                                     for c_idx, col_name in enumerate(report_columns, start=1):
-                                        val = r[col_name] if col_name in r.index else None
-                                        cell = ws.cell(row=current_row, column=c_idx)
-
-                                        is_blank = False
-                                        if val is None:
-                                            is_blank = True
-                                        else:
-                                            try:
-                                                if pd.isna(val):
-                                                    is_blank = True
-                                            except Exception:
-                                                pass
-                                            if isinstance(val, str) and val.strip() == "":
-                                                is_blank = True
-
-                                        if not is_blank:
-                                            if col_name in PO_COLUMNS:
-                                                # int → real number, no triangle, no decimals
-                                                # '…' string → forced text (multi-PO stacked)
-                                                if isinstance(val, str) and val.startswith("'"):
-                                                    cell.value = val
-                                                    cell.number_format = "@"
-                                                elif isinstance(val, (int, float)):
-                                                    cell.value = int(val)
-                                                    cell.number_format = "0"
-                                                else:
-                                                    cell.value = str(val)
-                                                    cell.number_format = "@"
-                                            elif col_name in TEXT_COLUMNS:
-                                                cell.value = str(val)
-                                                cell.data_type = "s"
-                                                cell.number_format = "@"
-                                            else:
-                                                cell.value = val
-                                                cell.number_format = col_formats.get(col_name, "General")
-
-                                        cell.font = DATA_FONT
-                                        cell.alignment = LEFT_WRAP_TOP
-                                        cell.border = BORDER
-                                        if band_fill:
-                                            cell.fill = band_fill
-
-                                    # Force Material Description's own wrap height
-                                    if md_col_letter is not None:
-                                        md_text = r['Material Description'] if 'Material Description' in r.index else None
-                                        if md_text is not None:
-                                            try:
-                                                md_is_na = pd.isna(md_text)
-                                            except Exception:
-                                                md_is_na = False
-                                            if not md_is_na and str(md_text).strip() != "":
-                                                s = str(md_text)
-                                                md_lines_needed = 0
-                                                for part in s.split("\n"):
-                                                    md_lines_needed += max(1, -(-len(part) // max(1, md_col_width)))
-                                                md_min_height = max(32, md_lines_needed * 18)
-                                                needed_height = max(needed_height, md_min_height)
-
-                                    ws.row_dimensions[current_row].height = needed_height
-                                    data_band_index += 1
-                                    current_row += 1
-
-                            # ---------- Freeze + AutoFilter ----------
-                            ws.freeze_panes = ws.cell(row=header_row_idx + 1, column=1)
-                            ws.auto_filter.ref = f"A{header_row_idx}:{last_col_letter}{current_row - 1}"
-
-                            # ---------- Kill green triangles on PO columns (SAFE) ----------
-                            last_data_row = current_row - 1
-                            try:
-                                if _HAS_IGNORED_ERRORS and hasattr(ws, "ignored_errors"):
-                                    for col_letter in po_col_letters:
-                                        rng = f"{col_letter}{header_row_idx + 1}:{col_letter}{last_data_row}"
-                                        ws.ignored_errors.append(
-                                            IgnoredError(
-                                                sqref=rng,
-                                                numberStoredAsText=True,
-                                                formula=False,
-                                                emptyCellReference=False,
-                                                listDataValidation=False,
-                                                calculatedColumn=False,
-                                                twoDigitTextYear=False,
-                                                unlockedFormula=False,
-                                                evalError=False,
-                                            )
+                                        display_name = _branch_header_text(col_name)
+                                        cell = ws.cell(row=header_row_idx, column=c_idx, value=display_name)
+                                        cell.font = HEADER_FONT
+                                        cell.fill = HEADER_FILL
+                                        cell.alignment = Alignment(
+                                            horizontal="left",
+                                            vertical="top",
+                                            wrap_text=True,
+                                            shrink_to_fit=False,
                                         )
-                            except Exception:
-                                pass
+                                        cell.border = BORDER
+                                    ws.row_dimensions[header_row_idx].height = 50
 
-                            # ---------- Column widths + hide branch columns ----------
-                            for c_idx, col_name in enumerate(report_columns, start=1):
-                                letter = get_column_letter(c_idx)
-                                width = COL_WIDTHS.get(col_name, 18)
-                                ws.column_dimensions[letter].width = width
+                                    # ---------- Rows 3+: Data ----------
+                                    current_row = header_row_idx + 1
+                                    data_band_index = 0
+                                    subcat_color_idx = 0
 
-                                if col_name in BRANCH_COLUMNS:
-                                    ws.column_dimensions[letter].hidden = True
+                                    for row_type, payload in rows:
+                                        if row_type == "header":
+                                            continue
 
-                    output.seek(0)
+                                        if row_type == "subcategory":
+                                            ws.merge_cells(start_row=current_row, start_column=1,
+                                                           end_row=current_row, end_column=n_cols)
+                                            cell = ws.cell(row=current_row, column=1, value=f"▶  {payload}")
+                                            color = SUBCAT_PALETTE[subcat_color_idx % len(SUBCAT_PALETTE)]
+                                            subcat_color_idx += 1
+                                            cell.fill = PatternFill("solid", fgColor=color)
+                                            cell.font = SUBCAT_FONT
+                                            cell.alignment = Alignment(horizontal="left", vertical="top",
+                                                                       indent=1, wrap_text=False)
+                                            cell.border = BORDER
+                                            for c_idx in range(2, n_cols + 1):
+                                                ws.cell(row=current_row, column=c_idx).border = BORDER
+                                            ws.row_dimensions[current_row].height = 22
+                                            current_row += 1
+                                            data_band_index = 0
+                                            continue
 
-                    # ------------------------------------------------------------------
-                    # 8) Download button
-                    # ------------------------------------------------------------------
-                    n_sheets = len(sheets_to_write)
+                                        if row_type == "data":
+                                            r = payload
+                                            band_fill = BAND_FILL if data_band_index % 2 == 1 else None
 
-                    st.download_button(
-                        label=f"📊 Download {program_display} Monthly National and Pipeline Stock Status Report (Excel)",
-                        data=output,
-                        file_name=file_name,
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        use_container_width=True,
-                        type="primary",
-                        key="download_monthly_report_excel"
-                    )
-                    st.caption(
-                        f"Report includes columns from Material Description to TMOS "
-                    f"({len(report_columns)} columns) — {n_sheets} sheet(s), fully formatted with "
-                    f"colorful headings, subcategory separators, frozen header, autofilter, "
-                    f"wrapped text, stacked PO numbers, hidden branch columns and banded rows."
-                    )
+                                            # ---- estimate lines for each column ----
+                                            md_lines = 1
+                                            other_max_lines = 1
+                                            for col_name in report_columns:
+                                                val = r[col_name] if col_name in r.index else None
+                                                if val is None:
+                                                    continue
+                                                try:
+                                                    if pd.isna(val):
+                                                        continue
+                                                except Exception:
+                                                    pass
+                                                text = str(val)
+                                                if text.strip() == "":
+                                                    continue
+                                                cw = COL_WIDTHS.get(col_name, 18)
+                                                total_lines = 0
+                                                for part in text.split("\n"):
+                                                    total_lines += max(1, -(-len(part) // max(1, cw)))
+                                                if col_name == 'Material Description':
+                                                    md_lines = max(md_lines, total_lines)
+                                                else:
+                                                    other_max_lines = max(other_max_lines, total_lines)
 
-                except Exception as excel_error:
-                    st.error(f"❌ Error creating Excel file: {excel_error}")
-                    st.info("Please check the data and try again. No CSV fallback will be produced.")
+                                            estimated_lines = max(md_lines, other_max_lines)
+                                            needed_height = max(32, estimated_lines * 18)
+
+                                            for c_idx, col_name in enumerate(report_columns, start=1):
+                                                val = r[col_name] if col_name in r.index else None
+                                                cell = ws.cell(row=current_row, column=c_idx)
+
+                                                is_blank = False
+                                                if val is None:
+                                                    is_blank = True
+                                                else:
+                                                    try:
+                                                        if pd.isna(val):
+                                                            is_blank = True
+                                                    except Exception:
+                                                        pass
+                                                    if isinstance(val, str) and val.strip() == "":
+                                                        is_blank = True
+
+                                                if not is_blank:
+                                                    if col_name in PO_COLUMNS:
+                                                        # int → real number, no triangle, no decimals
+                                                        # '…' string → forced text (multi-PO stacked)
+                                                        if isinstance(val, str) and val.startswith("'"):
+                                                            cell.value = val
+                                                            cell.number_format = "@"
+                                                        elif isinstance(val, (int, float)):
+                                                            cell.value = int(val)
+                                                            cell.number_format = "0"
+                                                        else:
+                                                            cell.value = str(val)
+                                                            cell.number_format = "@"
+                                                    elif col_name in TEXT_COLUMNS:
+                                                        cell.value = str(val)
+                                                        cell.data_type = "s"
+                                                        cell.number_format = "@"
+                                                    else:
+                                                        cell.value = val
+                                                        cell.number_format = col_formats.get(col_name, "General")
+
+                                                cell.font = DATA_FONT
+                                                cell.alignment = LEFT_WRAP_TOP
+                                                cell.border = BORDER
+                                                if band_fill:
+                                                    cell.fill = band_fill
+
+                                            # Force Material Description's own wrap height
+                                            if md_col_letter is not None:
+                                                md_text = r['Material Description'] if 'Material Description' in r.index else None
+                                                if md_text is not None:
+                                                    try:
+                                                        md_is_na = pd.isna(md_text)
+                                                    except Exception:
+                                                        md_is_na = False
+                                                    if not md_is_na and str(md_text).strip() != "":
+                                                        s = str(md_text)
+                                                        md_lines_needed = 0
+                                                        for part in s.split("\n"):
+                                                            md_lines_needed += max(1, -(-len(part) // max(1, md_col_width)))
+                                                        md_min_height = max(32, md_lines_needed * 18)
+                                                        needed_height = max(needed_height, md_min_height)
+
+                                            ws.row_dimensions[current_row].height = needed_height
+                                            data_band_index += 1
+                                            current_row += 1
+
+                                    # ---------- Freeze + AutoFilter ----------
+                                    ws.freeze_panes = ws.cell(row=header_row_idx + 1, column=1)
+                                    ws.auto_filter.ref = f"A{header_row_idx}:{last_col_letter}{current_row - 1}"
+
+                                    # ---------- Kill green triangles on PO columns (SAFE) ----------
+                                    last_data_row = current_row - 1
+                                    try:
+                                        if _HAS_IGNORED_ERRORS and hasattr(ws, "ignored_errors"):
+                                            for col_letter in po_col_letters:
+                                                rng = f"{col_letter}{header_row_idx + 1}:{col_letter}{last_data_row}"
+                                                ws.ignored_errors.append(
+                                                    IgnoredError(
+                                                        sqref=rng,
+                                                        numberStoredAsText=True,
+                                                        formula=False,
+                                                        emptyCellReference=False,
+                                                        listDataValidation=False,
+                                                        calculatedColumn=False,
+                                                        twoDigitTextYear=False,
+                                                        unlockedFormula=False,
+                                                        evalError=False,
+                                                    )
+                                                )
+                                    except Exception:
+                                        pass
+
+                                    # ---------- Column widths + hide branch columns ----------
+                                    for c_idx, col_name in enumerate(report_columns, start=1):
+                                        letter = get_column_letter(c_idx)
+                                        width = COL_WIDTHS.get(col_name, 18)
+                                        ws.column_dimensions[letter].width = width
+
+                                        if col_name in BRANCH_COLUMNS:
+                                            ws.column_dimensions[letter].hidden = True
+
+                            output.seek(0)
+
+                            # ------------------------------------------------------------------
+                            # 8) Download button
+                            # ------------------------------------------------------------------
+                            n_sheets = len(sheets_to_write)
+
+                            st.session_state["_rep_cache"] = {
+                                "sig": _rep_sig, "bytes": output.getvalue(), "name": file_name,
+                                "label": f"📊 Download {program_display} Monthly National and Pipeline Stock Status Report (Excel)",
+                                "caption": f"Report includes columns from Material Description to TMOS ({len(report_columns)} columns) — {n_sheets} sheet(s), fully formatted with colorful headings, subcategory separators, frozen header, autofilter, wrapped text, stacked PO numbers, hidden branch columns and banded rows."
+                            }
+
+                        except Exception as excel_error:
+                            st.error(f"❌ Error creating Excel file: {excel_error}")
+                            st.info("Please check the data and try again. No CSV fallback will be produced.")
+
+            _rep = st.session_state.get("_rep_cache")
+            if _rep and _rep.get("sig") == _rep_sig:
+                st.download_button(label=_rep["label"], data=_rep["bytes"], file_name=_rep["name"],
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                   use_container_width=True, type="primary", key="download_monthly_report_excel")
+                st.caption(_rep["caption"])
+            elif _rep:
+                st.info("Filters changed since the last report — click “Prepare Excel report” to refresh it.")
 
             # ============================================
             # 📈 NSOH HISTORICAL TREND SECTION - INSIDE TAB 1 ONLY
@@ -7678,180 +7067,6 @@ with tab1:
         else:
             st.warning("No data available to display in the stock status table.")
 
-        # ===================================================
-    # TAB 2 - KPIs & Analytics
-    # ===================================================
-with tab2:
-    if _tab_open(tab2):
-        if show_all_programs or len(selected_programs_list) == 0:
-            program_display = "All Programs"
-        elif len(selected_programs_list) == 1:
-            program_display = selected_programs_list[0]
-        else:
-            program_display = f"{len(selected_programs_list)} Programs"
-
-        if subcategory_filter != "All" and len(selected_programs_list) == 1:
-            program_display = f"{selected_programs_list[0]} - {subcategory_filter}"
-
-        st.markdown(f"<h3 style='font-size: 28px; font-weight: bold; font-family: Times New Roman;'>{program_display} Medicines Performance Metrics</h3>", unsafe_allow_html=True)
-
-        if not df_filtered.empty and 'NMOS' in df_filtered.columns:
-            nmos_values = pd.to_numeric(df_filtered['NMOS'], errors='coerce').dropna()
-            Availability = (nmos_values > 1).mean() * 100 if len(nmos_values) > 0 else 0
-            sap = nmos_range_stats(df_filtered)[0] if len(nmos_values) > 0 else 0
-
-            if 'Distr. Gap' in df_filtered.columns:
-                avail_gap_values = pd.to_numeric(df_filtered['Distr. Gap'], errors='coerce').dropna()
-                avg_avail_gap = avail_gap_values.mean() if len(avail_gap_values) > 0 else 0
-            else:
-                avg_avail_gap = 0
-
-            avail_delta = Availability - 100
-
-            if -5 <= avg_avail_gap <= 5:
-                avail_gap_status = "✅ Within Target (-5% to 5%)"
-                avail_gap_delta = None
-            elif avg_avail_gap > 5:
-                avail_gap_status = f"⚠️ Above Target (+{avg_avail_gap - 5:.1f}% over)"
-                avail_gap_delta = f"+{avg_avail_gap - 5:.1f}%"
-            else:
-                avail_gap_status = f"⚠️ Below Target ({avg_avail_gap + 5:.1f}% under)"
-                avail_gap_delta = f"{avg_avail_gap + 5:.1f}%"
-
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                st.metric("📈 Availability", f"{Availability:.1f}%", delta=f"{avail_delta:+.1f}%", delta_color="inverse")
-                st.caption("Target: 100%")
-            with col2:
-                st.metric("🎯 SAP Achievement", f"{sap:.1f}%", delta=f"{sap - 65:.1f}%")
-                st.caption("Target: 65%")
-            with col3:
-                st.metric("📊 Distr. Gap (Hubs% - Head Office%)", f"{avg_avail_gap:.1f}%", delta=avail_gap_delta, delta_color="inverse" if avg_avail_gap > 5 or avg_avail_gap < -5 else "off")
-                st.caption(avail_gap_status)
-
-            st.markdown("---")
-
-            def create_kpi_fig(value, target, title):
-                color = 'red' if value < target else 'black'
-                return go.Figure(go.Indicator(mode="gauge+number", value=value, number={'suffix': '%', 'font': {'size': 36, 'color': color}}, title={'text': f"<b>{title}</b>", 'font': {'size': 24}}, gauge={'axis': {'range': [0, 100]}, 'bar': {'color': 'skyblue'}}))
-
-            col1, col2 = st.columns(2)
-            with col1:
-                st.plotly_chart(create_kpi_fig(Availability, 100, "Availability"), use_container_width=True)
-            with col2:
-                st.plotly_chart(create_kpi_fig(sap, 65, "SAP"), use_container_width=True)
-
-            try:
-                if 'Stock Status' in df_filtered.columns:
-                    status_counts = df_filtered['Stock Status'].replace("", np.nan).dropna().value_counts()
-                    if not status_counts.empty:
-                        fig = px.pie(values=status_counts.values, names=status_counts.index, hole=0.5, color=status_counts.index, color_discrete_map={"Stock Out": "red", "Understock": "yellow", "Normal Stock": "green", "Overstock": "skyblue"})
-                        fig.update_traces(textposition='inside', textinfo='percent+value', textfont_size=16)
-                        total_count = len(df_filtered[df_filtered['Stock Status'] != ""])
-                        fig.update_layout(title={'text': f"{program_display} Stock Status (Total: {total_count} items)", 'x': 0, 'xanchor': 'left', 'font': {'size': 20, 'weight': 'bold'}}, annotations=[dict(text=f"Total<br>{total_count}", x=0.5, y=0.5, font_size=20, showarrow=False)])
-                        st.plotly_chart(fig, use_container_width=True)
-            except Exception:
-                pass
-
-            st.markdown("### 🚚 Pipeline Status Analysis")
-            pipeline_cols = [col for col in ['GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS'] if col in df_filtered.columns]
-            if pipeline_cols:
-                pipeline_summary = df_filtered[pipeline_cols].sum()
-                if pipeline_summary.sum() > 0:
-                    fig_pipeline = px.pie(values=pipeline_summary.values, names=pipeline_summary.index, title="Pipeline MOS Distribution", color_discrete_sequence=px.colors.sequential.Blues_r)
-                    fig_pipeline.update_traces(textposition='inside', textinfo='percent+label')
-                    st.plotly_chart(fig_pipeline, use_container_width=True)
-                else:
-                    st.info("No pipeline data available")
-            else:
-                st.info("Pipeline MOS columns not available")
-
-            st.markdown("### ⚠️ Critical Items - Stock Out")
-            stock_out_items = df_filtered[df_filtered['Stock Status'] == 'Stock Out'][['Material Description', 'NSOH', 'AMC', 'NMOS']].copy()
-            if not stock_out_items.empty:
-                stock_out_items = stock_out_items.sort_values('NMOS').head(10)
-                fig_stock_out = go.Figure(data=[go.Bar(x=stock_out_items['Material Description'], y=stock_out_items['NMOS'], marker_color='red', text=stock_out_items['NMOS'].round(2), textposition='outside', name='NMOS')])
-                fig_stock_out.update_layout(title="Top 10 Stock Out Items (Lowest NMOS)", xaxis_title="Material Description", yaxis_title="Months of Stock (NMOS)", height=400, xaxis_tickangle=-45)
-                st.plotly_chart(fig_stock_out, use_container_width=True)
-            else:
-                st.success("✅ No stock out items found!")
-
-            try:
-                if 'Material Description' in df_filtered.columns and 'NMOS' in df_filtered.columns:
-                    mos_cols_chart = ['Material Description', 'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS']
-                    available_cols = [c for c in mos_cols_chart if c in df_filtered.columns]
-                    mos_df = df_filtered[available_cols].copy()
-                    mos_df['NMOS'] = pd.to_numeric(mos_df['NMOS'], errors='coerce')
-                    mos_df = mos_df[mos_df['NMOS'].notna()]
-                    if not mos_df.empty:
-                        for c in ['GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS']:
-                            if c in mos_df.columns:
-                                mos_df[c] = pd.to_numeric(mos_df[c], errors='coerce').fillna(0)
-
-                        mos_df = mos_df.sort_values('NMOS', ascending=True).reset_index(drop=True)
-                        split_len = 40
-                        mos_df['Material_split'] = mos_df['Material Description'].apply(lambda x: '<br>'.join([str(x)[i:i + split_len] for i in range(0, len(str(x)), split_len)]))
-                        _lo_c, _hi_c = levels_for(mos_df['Material Description'])
-                        mos_df['NMOS_color'] = ["red" if x < 1 else "yellow" if x < lo_ else "green" if x <= hi_ else "skyblue"
-                                                for x, lo_, hi_ in zip(mos_df['NMOS'], _lo_c, _hi_c)]
-
-                        split_size = 10
-                        for i in range(0, len(mos_df), split_size):
-                            df_chunk = mos_df.iloc[i:i + split_size].copy()
-                            df_chunk = df_chunk.iloc[::-1].reset_index(drop=True)
-                            fig = go.Figure()
-                            fig.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['NMOS'], name='NMOS', orientation='h', marker=dict(color=df_chunk['NMOS_color']), text=df_chunk['NMOS'].apply(lambda x: f"{x:.1f}" if pd.notna(x) else ""), textposition='inside', textfont_size=12, hovertemplate='NMOS: %{x:.1f} months<extra></extra>'))
-
-                            pipeline_traces = [('GIT_MOS', 'cyan', 'GIT MOS'), ('LC_MOS', 'plum', 'LC MOS'), ('WB_MOS', 'gray', 'WB MOS'), ('TMD_MOS', 'orange', 'TMD MOS')]
-                            for col, color, label in pipeline_traces:
-                                if col in df_chunk.columns and (df_chunk[col] > 0).any():
-                                    fig.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk[col], name=label, orientation='h', marker_color=color, text=df_chunk[col].apply(lambda x: f"{x:.1f}" if x > 0 else ""), textposition='inside', textfont_size=12, hovertemplate=f'{label}: %{{x:.1f}} months<extra></extra>'))
-
-                            if 'TMOS' in df_chunk.columns:
-                                fig.add_trace(go.Scatter(y=df_chunk['Material_split'], x=df_chunk['TMOS'], mode='text', text=df_chunk['TMOS'].apply(lambda x: f"TMOS: {x:.2f}" if x > 0 else ""), textposition='middle right', showlegend=False, textfont_size=12))
-
-                            original_start = i + 1
-                            original_end = i + len(df_chunk)
-                            chart_title = f'{program_display} Stock Status - National and Pipeline (Medicines {original_start}-{original_end})'
-                            fig.update_layout(barmode='stack', title=chart_title, xaxis_title='Months of Stock', yaxis_title='Material Description', height=max(500, 35 * len(df_chunk)), showlegend=True, legend=dict(orientation="v", yanchor="bottom", y=1.02, xanchor="right", x=1), margin=dict(l=20, r=120, t=60, b=20))
-                            st.plotly_chart(fig, use_container_width=True)
-            except Exception as e:
-                st.error(f"Error creating MOS chart: {e}")
-
-            try:
-                if all(col in df_filtered.columns for col in ['Hubs', 'Head Office', 'NSOH', 'Material Description']):
-                    hubs_vals = pd.to_numeric(df_filtered['Hubs'], errors='coerce').fillna(0)
-                    ho_vals = pd.to_numeric(df_filtered['Head Office'], errors='coerce').fillna(0)
-                    nsoh_vals = pd.to_numeric(df_filtered['NSOH'], errors='coerce')
-                    valid_nsoh_mask = nsoh_vals.notna() & (nsoh_vals > 0)
-                    if valid_nsoh_mask.any():
-                        valid_indices = valid_nsoh_mask[valid_nsoh_mask].index
-                        hubs_vals_valid = hubs_vals[valid_indices]
-                        ho_vals_valid = ho_vals[valid_indices]
-                        nsoh_vals_valid = nsoh_vals[valid_indices]
-                        materials_valid = df_filtered.loc[valid_indices, 'Material Description']
-                        hubs_pct = (hubs_vals_valid / nsoh_vals_valid * 100).fillna(0)
-                        ho_pct = (ho_vals_valid / nsoh_vals_valid * 100).fillna(0)
-                        nsoh_formatted = nsoh_vals_valid.apply(lambda x: f"{x:,.0f}")
-                        bar_df = pd.DataFrame({'Material Description': materials_valid, 'Hubs%': hubs_pct, 'Head Office%': ho_pct, 'NSOH_display': nsoh_formatted}).reset_index(drop=True)
-                        bar_df = bar_df.sort_values('Hubs%')
-                        bar_df['Material_split'] = bar_df['Material Description'].apply(lambda x: '<br>'.join([str(x)[i:i + 25] for i in range(0, len(str(x)), 25)]))
-                        n = 11
-                        for i in range(0, len(bar_df), n):
-                            df_chunk = bar_df.iloc[i:i + n]
-                            fig_bar = go.Figure()
-                            fig_bar.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['Hubs%'], name='Hubs%', orientation='h', marker_color='skyblue', text=df_chunk['Hubs%'].apply(lambda x: f"{x:.1f}%" if x > 0 else ""), textposition='inside', textfont_size=12))
-                            fig_bar.add_trace(go.Bar(y=df_chunk['Material_split'], x=df_chunk['Head Office%'], name='Head Office%', orientation='h', marker_color='orange', text=df_chunk['Head Office%'].apply(lambda x: f"{x:.1f}%" if x > 0 else ""), textposition='inside', textfont_size=12))
-                            for idx, row in df_chunk.iterrows():
-                                fig_bar.add_annotation(x=row['Hubs%'] + row['Head Office%'] + 2, y=row['Material_split'], text=f"NSOH: {row['NSOH_display']}", showarrow=False, font=dict(size=12), xanchor='left', yanchor='middle')
-                            fig_bar.update_layout(barmode='stack', title=f'{program_display} Stock Distribution - Hubs vs Head Office (Materials {i + 1}-{i + len(df_chunk)})', xaxis_title='Percentage of NSOH (%)', yaxis_title='Material Description', xaxis={'range': [0, 120]}, height=max(600, 40 * len(df_chunk)), margin=dict(r=150))
-                            st.plotly_chart(fig_bar, use_container_width=True)
-                    else:
-                        st.info("No materials with valid NSOH (>0) to display.")
-            except Exception:
-                pass
-        else:
-            st.info("No data available for KPI calculations.")
 
     # ---------------------------------------------------
 # TAB 3 - Decision Briefs (UPDATED)
@@ -10227,9 +9442,651 @@ with tab7:
             st.info("No new deliveries data available. Please upload data to the New_deliveries table in Supabase.")
             st.caption("Expected columns: material_description, posting_date, purchase_order, quantity")
 # ---------------------------------------------------
+# ---------------------------------------------------
+# Sections moved from Advanced Analytics (Inbound: 5, 9 | Outbound: 1, 2, 4, 6)
+# ---------------------------------------------------
+if page in ("Inbound", "Outbound"):
+    # ========== TAB 1: Branch Ranking ==========
+    with aa_tab1:
+        if _tab_open(aa_tab1):
+            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Branch Ranking</h3>", unsafe_allow_html=True)
+            st.caption("Availability = materials with HMOS ≥ 0.5 (at least 2 weeks of stock)")
+            st.caption("Ranking based on: Availability Score (0-4) + Avg HMOS Score (0-2) + Stock-out Score (0-3) = Max 9 points")
+
+            if branch_amc_data is not None and not branch_amc_data.empty:
+                branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
+                amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
+                rankings = []
+
+                for amc_branch in amc_branch_cols:
+                    if amc_branch == 'Material Description':
+                        continue
+
+                    stock_col = None
+                    for bc in branch_stock_cols:
+                        if amc_branch == bc:
+                            stock_col = bc
+                            break
+
+                    if stock_col:
+                        try:
+                            merged = pd.merge(
+                                df[['Material Description', stock_col]], 
+                                branch_amc_data[['Material Description', amc_branch]], 
+                                on='Material Description', 
+                                how='inner'
+                            )
+
+                            if not merged.empty:
+                                stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
+                                amc_values = pd.to_numeric(merged[amc_branch + '_y'], errors='coerce').fillna(1)
+                                amc_values = amc_values.replace(0, 1)
+                                branch_hmos = (stock_values / amc_values).values
+
+                                Availability_count = np.sum(branch_hmos >= 0.5)
+                                total_materials = len(branch_hmos)
+                                Availability_pct = (Availability_count / total_materials * 100) if total_materials > 0 else 0
+                                valid_hmos = branch_hmos[branch_hmos > 0]
+                                avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
+                                stock_out_materials = total_materials - Availability_count
+
+                                # Scoring System
+                                if Availability_pct == 100:
+                                    Availability_points = 4
+                                elif Availability_pct >= 85:
+                                    Availability_points = 3
+                                elif Availability_pct >= 75:
+                                    Availability_points = 2
+                                elif Availability_pct >= 55:
+                                    Availability_points = 1
+                                else:
+                                    Availability_points = 0
+
+                                if 2 <= avg_hmos <= 4:
+                                    hmos_points = 2
+                                elif (1 <= avg_hmos < 2) or (4 < avg_hmos <= 6):
+                                    hmos_points = 1
+                                else:
+                                    hmos_points = 0
+
+                                if stock_out_materials <= 10:
+                                    stockout_points = 3
+                                elif stock_out_materials <= 20:
+                                    stockout_points = 2
+                                else:
+                                    stockout_points = 0
+
+                                total_score = Availability_points + hmos_points + stockout_points
+
+                                if total_score >= 8:
+                                    rating = "🏆 EXCELLENT"
+                                elif total_score >= 6:
+                                    rating = "✅ GOOD"
+                                elif total_score >= 4:
+                                    rating = "⚠️ AVERAGE"
+                                elif total_score >= 2:
+                                    rating = "📉 BELOW AVERAGE"
+                                else:
+                                    rating = "🔴 CRITICAL"
+
+                                rankings.append({
+                                    'Branch': amc_branch,
+                                    'Availability %': round(Availability_pct, 1),
+                                    'Availability Points': Availability_points,
+                                    'Avg HMOS': round(avg_hmos, 2),
+                                    'HMOS Points': hmos_points,
+                                    'Stock-outs': stock_out_materials,
+                                    'Stock-out Points': stockout_points,
+                                    'Total Score': total_score,
+                                    'Rating': rating,
+                                    'Total Materials': total_materials
+                                })
+                        except Exception:
+                            continue
+
+                if rankings:
+                    rankings_df = pd.DataFrame(rankings).sort_values('Total Score', ascending=False)
+                    rankings_df['Rank'] = range(1, len(rankings_df) + 1)
+
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        st.metric("🏆 Top Branch", rankings_df.iloc[0]['Branch'])
+                        st.metric("📊 Best Score", f"{rankings_df.iloc[0]['Total Score']}/9 points")
+                    with col2:
+                        st.metric("📉 Bottom Branch", rankings_df.iloc[-1]['Branch'])
+                        st.metric("⚠️ Worst Score", f"{rankings_df.iloc[-1]['Total Score']}/9 points")
+
+                    st.markdown("---")
+
+                    st.dataframe(
+                        rankings_df[['Rank', 'Branch', 'Availability %', 'Availability Points', 
+                                    'Avg HMOS', 'HMOS Points', 'Stock-outs', 
+                                    'Stock-out Points', 'Total Score', 'Rating']],
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    fig = px.bar(rankings_df, x='Branch', y='Total Score', color='Total Score',
+                                color_continuous_scale='RdYlGn', title='Branch Performance Scores (Max 9 points)',
+                                text='Total Score', range_y=[0, 9])
+                    fig.add_hline(y=6, line_dash="dash", line_color="green", annotation_text="Good (6+)")
+                    fig.add_hline(y=3, line_dash="dash", line_color="red", annotation_text="Poor (<3)")
+                    fig.update_traces(textposition='outside')
+                    fig.update_layout(height=500, xaxis_tickangle=-45)
+                    st.plotly_chart(fig, use_container_width=True)
+
+                    with st.expander("📖 Scoring System Explanation", expanded=False):
+                        st.markdown("""
+                    **Branch Ranking Scoring System (Max 9 points)**
+
+                    **1. Availability Points (0-4)**
+                    - 100% = 4 points | 85-99% = 3 points | 75-84% = 2 points | 55-74% = 1 point | <55% = 0 points
+
+                    **2. Avg HMOS Points (0-2)**
+                    - 2-4 months = 2 points | 1-2 or 4-6 months = 1 point | Otherwise = 0 points
+
+                    **3. Stock-out Points (0-3)**
+                    - 0-10 stock-outs = 3 points | 10-20 stock-outs = 2 points | >20 stock-outs = 0 points
+                    """)
+
+                    st.download_button("📥 Download Branch Ranking Data (Excel)", 
+                                      data=rankings_df.pipe(_xl),
+                                      file_name=f"branch_ranking_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                                      mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+                else:
+                    st.info("No branch data available for ranking")
+            else:
+                st.info("Branch AMC data not available")
+    # ========== TAB 2: Redistribution Recommendations ==========
+    with aa_tab2:
+        if _tab_open(aa_tab2):
+            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Stock Redistribution Recommendations</h3>", unsafe_allow_html=True)
+            st.info("""
+        **Redistribution Criteria:**
+        - Trigger: Expiry Risk **OR** Understock (National NMOS < 6) **OR** Branch HMOS > 8
+        - Source Branch: HMOS > 8
+        - Target Branch: HMOS < 0.5
+        - Target HMOS after transfer: 5 months
+        """)
+
+            if branch_amc_data is not None and not branch_amc_data.empty:
+                branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
+                amc_branch_cols = [col for col in branch_amc_data.columns if col != 'Material Description']
+                recommendations = []
+
+                df_aligned = df.set_index('Material Description')
+                amc_aligned = branch_amc_data.set_index('Material Description')
+                common_materials = df_aligned.index.intersection(amc_aligned.index)
+
+                for material in list(common_materials):
+                    material_row = df[df['Material Description'] == material]
+                    if material_row.empty:
+                        continue
+
+                    has_expiry_risk = material_row.iloc[0].get('Has Expiry Risk', False)
+                    national_nmos = material_row.iloc[0].get('NMOS', 10)
+                    if pd.isna(national_nmos):
+                        national_nmos = 10
+
+                    is_understock = national_nmos < levels_for([material])[0][0]
+                    trigger = has_expiry_risk or is_understock
+
+                    if not trigger:
+                        continue
+
+                    branch_hmos = {}
+                    branch_stock = {}
+                    branch_amc_val = {}
+
+                    for amc_branch in amc_branch_cols:
+                        stock_col = None
+                        for bc in branch_stock_cols:
+                            if amc_branch == bc:
+                                stock_col = bc
+                                break
+
+                        if stock_col and stock_col in df_aligned.columns:
+                            try:
+                                stock = pd.to_numeric(df_aligned.loc[material, stock_col], errors='coerce')
+                                amc = pd.to_numeric(amc_aligned.loc[material, amc_branch], errors='coerce')
+                                if pd.isna(stock):
+                                    stock = 0
+                                if pd.isna(amc) or amc <= 0:
+                                    amc = 1
+                                hmos = stock / amc
+                                branch_hmos[amc_branch] = hmos
+                                branch_stock[amc_branch] = stock
+                                branch_amc_val[amc_branch] = amc
+                            except Exception:
+                                continue
+
+                    overstocked = [b for b, hmos in branch_hmos.items() if hmos > 8]
+                    understocked = [b for b, hmos in branch_hmos.items() if 0 < hmos < 0.5]
+
+                    for source in overstocked:
+                        for target in understocked:
+                            if source != target:
+                                excess = (branch_hmos[source] - 5) * branch_amc_val[source]
+                                deficit = (5 - branch_hmos[target]) * branch_amc_val[target]
+                                transfer_qty = min(max(0, excess), max(0, deficit))
+
+                                if transfer_qty > 0 and transfer_qty >= branch_amc_val[target]:
+                                    if has_expiry_risk and is_understock:
+                                        priority = "URGENT"
+                                    elif has_expiry_risk or is_understock:
+                                        priority = "HIGH"
+                                    else:
+                                        priority = "MEDIUM"
+
+                                    recommendations.append({
+                                        'Material': material,
+                                        'Trigger': ('Expiry Risk' if has_expiry_risk else '') + (' + Understock' if is_understock else ''),
+                                        'Source Branch': source,
+                                        'Target Branch': target,
+                                        'Source HMOS': round(branch_hmos[source], 2),
+                                        'Target HMOS': round(branch_hmos[target], 2),
+                                        'Recommended Transfer Qty': int(transfer_qty),
+                                        'Priority': priority
+                                    })
+
+                if recommendations:
+                    st.dataframe(pd.DataFrame(recommendations), use_container_width=True, hide_index=True)
+                    total_qty = sum(r['Recommended Transfer Qty'] for r in recommendations)
+                    col1, col2, col3 = st.columns(3)
+                    with col1:
+                        st.metric("🔄 Total Transfer Opportunities", len(recommendations))
+                    with col2:
+                        st.metric("📦 Total Recommended Transfer", f"{int(total_qty):,} units")
+                    with col3:
+                        urgent = len([r for r in recommendations if r['Priority'] == 'URGENT'])
+                        st.metric("⚠️ Urgent Transfers", urgent)
+                    st.download_button("📥 Download Redistribution Plan", 
+                                      pd.DataFrame(recommendations).pipe(_xl), 
+                                      "redistribution_plan.xlsx")
+                else:
+                    st.success("✅ No redistribution opportunities identified.")
+            else:
+                st.info("Branch AMC data not available")
+    # ========== TAB 4: Expiry Notifications ==========
+    with aa_tab4:
+        if _tab_open(aa_tab4):
+            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Expiring Stock Notifications</h3>", unsafe_allow_html=True)
+
+            notifications = []
+            current_date = datetime.now()
+
+            for idx, row in df_filtered.iterrows():
+                expiry_str = row.get('Expiry', '')
+                if pd.isna(expiry_str) or expiry_str == '':
+                    continue
+
+                amc = row.get('AMC', 0)
+                try:
+                    amc = float(amc) if pd.notna(amc) else 0
+                except:
+                    amc = 0
+
+                if amc <= 0:
+                    continue
+
+                pattern = r'(\d[\d,]*)\s*\(([A-Za-z]+)-(\d{4})\)'
+                matches = re.findall(pattern, str(expiry_str))
+                month_map = {'Jan':1, 'Feb':2, 'Mar':3, 'Apr':4, 'May':5, 'Jun':6,
+                            'Jul':7, 'Aug':8, 'Sep':9, 'Oct':10, 'Nov':11, 'Dec':12}
+
+                for qty_str, month, year in matches:
+                    try:
+                        qty = float(qty_str.replace(',', ''))
+                        month_num = month_map.get(month[:3], 1)
+                        expiry_date = datetime(int(year), month_num, 1)
+                        months_to_expiry = (expiry_date.year - current_date.year) * 12 + (expiry_date.month - current_date.month)
+                        months_of_stock_this_batch = qty / amc
+
+                        if months_of_stock_this_batch <= months_to_expiry:
+                            continue
+
+                        if months_to_expiry <= 3:
+                            priority = "🔴 CRITICAL"
+                        elif months_to_expiry <= 6:
+                            priority = "🟡 HIGH"
+                        elif months_to_expiry <= 12:
+                            priority = "🔵 MEDIUM"
+                        else:
+                            continue
+
+                        rec = get_expiry_risk_recommendation(row)
+
+                        notifications.append({
+                            'Material': row['Material Description'],
+                            'Priority': priority,
+                            'Message': f"{int(qty):,} units expiring in {months_to_expiry} month(s)",
+                            'Recommendation': rec,
+                            'Quantity': int(qty),
+                            'Expiry Date': expiry_date.strftime('%b-%Y'),
+                            'Months Left': months_to_expiry,
+                            'Months to Consume': round(months_of_stock_this_batch, 1)
+                        })
+                    except:
+                        continue
+
+            if notifications:
+                notif_df = pd.DataFrame(notifications).sort_values('Months Left')
+                st.warning(f"⚠️ {len(notifications)} items with expiring stock that cannot be fully consumed before expiry")
+
+                priority_counts = notif_df['Priority'].value_counts()
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    st.metric("🔴 Critical (≤3 months)", priority_counts.get("🔴 CRITICAL", 0))
+                with col2:
+                    st.metric("🟡 High (≤6 months)", priority_counts.get("🟡 HIGH", 0))
+                with col3:
+                    st.metric("🔵 Medium (≤12 months)", priority_counts.get("🔵 MEDIUM", 0))
+
+                st.dataframe(notif_df[['Material', 'Priority', 'Message', 'Recommendation', 'Quantity', 'Expiry Date', 'Months to Consume']], 
+                            use_container_width=True, hide_index=True)
+
+                if st.button("📢 Add to Dashboard Notifications"):
+                    for _, row in notif_df.head(5).iterrows():
+                        st.session_state.notifications.append(f"{row['Priority']}: {row['Material']} - {row['Message']}")
+                    st.success(f"Added {min(5, len(notifications))} notifications to sidebar")
+                    st.rerun()
+            else:
+                st.success("✅ No expiring stock detected. All expiring batches can be consumed before their expiry date!")
+    # ========== TAB 5: Program Comparison ==========
+    with aa_tab5:
+        if _tab_open(aa_tab5):
+            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Program Performance Comparison</h3>", unsafe_allow_html=True)
+            st.caption("Ranking based on: Availability (100%=1), SAP (≥65%=1), Stock-out Rate (0%=1), Overstock Rate (0%=1), Avg NMOS (6-18 months; vaccines 4-10 = 1)")
+
+            if google_sheets and len(google_sheets) > 0:
+                program_metrics = []
+
+                for program_name, program_df in google_sheets.items():
+                    if program_df.empty:
+                        continue
+
+                    if 'Material Description' in program_df.columns and 'Material Description' in df.columns:
+                        merged = program_df[['Material Description']].merge(
+                            df[['Material Description', 'NMOS']], on='Material Description', how='left'
+                        )
+                        nmos_values = pd.to_numeric(merged['NMOS'], errors='coerce').dropna()
+
+                        if len(nmos_values) > 0:
+                            Availability = (nmos_values > 1).mean() * 100
+                            sap, overstock_rate = nmos_range_stats(merged)
+                            stock_out_rate = (nmos_values < 1).mean() * 100
+                            avg_nmos = nmos_values.mean()
+                        else:
+                            Availability = sap = stock_out_rate = overstock_rate = 0
+                            avg_nmos = 0
+
+                        program_metrics.append({
+                            'Program': program_name,
+                            'Availability (%)': round(Availability, 1),
+                            'SAP Achievement (%)': round(sap, 1),
+                            'Stock-out Rate (%)': round(stock_out_rate, 1),
+                            'Overstock Rate (%)': round(overstock_rate, 1),
+                            'Avg NMOS': round(avg_nmos, 2),
+                            'Total Materials': len(merged)
+                        })
+
+                if program_metrics:
+                    for item in program_metrics:
+                        composite_score = 0
+                        if item['Availability (%)'] == 100:
+                            composite_score += 1
+                        if item['SAP Achievement (%)'] >= 65:
+                            composite_score += 1
+                        if item['Stock-out Rate (%)'] == 0:
+                            composite_score += 1
+                        if item['Overstock Rate (%)'] == 0:
+                            composite_score += 1
+                        _lo_p, _hi_p = program_levels(item['Program'])
+                        if _lo_p <= item['Avg NMOS'] <= _hi_p:
+                            composite_score += 1
+                        item['Composite Score'] = composite_score
+
+                    comparison_df = pd.DataFrame(program_metrics).sort_values(['Composite Score', 'Availability (%)'], ascending=[False, False])
+                    comparison_df['Rank'] = range(1, len(comparison_df) + 1)
+                    comparison_df = comparison_df.drop(columns=['Composite Score'])
+
+                    top_program = comparison_df.iloc[0]['Program']
+                    top_Availability = comparison_df.iloc[0]['Availability (%)']
+                    bottom_program = comparison_df.iloc[-1]['Program']
+                    bottom_Availability = comparison_df.iloc[-1]['Availability (%)']
+
+                    col_left, col_right = st.columns(2)
+                    with col_left:
+                        st.markdown(f"""
+                    <div style='background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); border-radius: 15px; padding: 15px; text-align: center;'>
+                        <div style='font-size: 32px;'>🏆</div>
+                        <div style='font-size: 18px; font-weight: bold; color: white;'>{top_program}</div>
+                        <div><span style='font-size: 24px; font-weight: bold; color: white;'>{top_Availability}%</span><span style='color: white;'> Availability</span></div>
+                    </div>
+                    """, unsafe_allow_html=True)
+                    with col_right:
+                        st.markdown(f"""
+                    <div style='background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); border-radius: 15px; padding: 15px; text-align: center;'>
+                        <div style='font-size: 32px;'>📉</div>
+                        <div style='font-size: 18px; font-weight: bold; color: white;'>{bottom_program}</div>
+                        <div><span style='font-size: 24px; font-weight: bold; color: white;'>{bottom_Availability}%</span><span style='color: white;'> Availability</span></div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                    st.dataframe(comparison_df, use_container_width=True, hide_index=True)
+
+                    fig = go.Figure()
+                    fig.add_trace(go.Bar(x=comparison_df['Program'], y=comparison_df['Availability (%)'], name='Availability (%)', text=comparison_df['Availability (%)'].apply(lambda x: f'{x}%'), textposition='outside', marker_color='skyblue'))
+                    fig.add_trace(go.Bar(x=comparison_df['Program'], y=comparison_df['SAP Achievement (%)'], name='SAP Achievement (%)', text=comparison_df['SAP Achievement (%)'].apply(lambda x: f'{x}%'), textposition='outside', marker_color='lightgreen'))
+                    fig.update_layout(title='Key Metrics Comparison', xaxis_title='Program', yaxis_title='Percentage (%)', barmode='group', height=500, xaxis_tickangle=-45)
+                    st.plotly_chart(fig, use_container_width=True)
+
+                    if len(comparison_df) >= 2:
+                        categories = ['Availability (%)', 'SAP Achievement (%)', 'Stock-out Rate (%)', 'Overstock Rate (%)']
+                        prog1 = comparison_df.iloc[0]
+                        prog2 = comparison_df.iloc[1]
+                        fig_radar = go.Figure()
+                        fig_radar.add_trace(go.Scatterpolar(r=[prog1[c] for c in categories], theta=categories, fill='toself', name=prog1['Program']))
+                        fig_radar.add_trace(go.Scatterpolar(r=[prog2[c] for c in categories], theta=categories, fill='toself', name=prog2['Program']))
+                        fig_radar.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 100])), showlegend=True, title="Top 2 Programs Comparison", height=500)
+                        st.plotly_chart(fig_radar, use_container_width=True)
+                else:
+                    st.info("No program comparison data available")
+            else:
+                st.info("Google Sheets data not available for program comparison")
+        # ========== TAB 6: Regional Map ==========
+    with aa_tab6:
+        if _tab_open(aa_tab6):
+            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Regional Stock Distribution Map</h3>", unsafe_allow_html=True)
+            st.caption("🔴 Red = HMOS < 2 (Understock) | 🟢 Green = HMOS 2-4 (Normal) | 🔵 Skyblue = HMOS > 4 (Overstock)")
+
+            branch_coords = {
+                'Adama Branch': [8.5483, 39.2696],
+                'Addis Ababa Branch 1': [9.0320, 38.7469],
+                'Addis Ababa Branch 2': [9.0320, 38.7469],
+                'Arba Minch Branch': [6.0333, 37.5500],
+                'Assosa Branch': [10.0667, 34.5333],
+                'Bahir Dar Branch': [11.5742, 37.3613],
+                'Dessie Branch': [11.1333, 39.6333],
+                'Dire Dawa Branch': [9.6000, 41.8500],
+                'Gambela Branch': [8.2500, 34.5833],
+                'Gondar Branch': [12.6000, 37.4667],
+                'Hawassa Branch': [7.0500, 38.4667],
+                'Jigjiga Branch': [9.3500, 42.8000],
+                'Jimma Branch': [7.6667, 36.8333],
+                'Mekele Branch': [13.4967, 39.4769],
+                'Shire Branch': [14.1000, 38.2833]
+            }
+
+            if branch_amc_data is not None and not branch_amc_data.empty:
+                branch_stock_cols = [col for col in df.columns if 'Branch' in col and col != 'Material Description']
+                map_data = []
+
+                for stock_col in branch_stock_cols:
+                    if stock_col in branch_amc_data.columns:
+                        merged = pd.merge(
+                            df[['Material Description', stock_col]],
+                            branch_amc_data[['Material Description', stock_col]],
+                            on='Material Description',
+                            how='inner'
+                        )
+                        if not merged.empty:
+                            stock_values = pd.to_numeric(merged[stock_col + '_x'], errors='coerce').fillna(0)
+                            amc_values = pd.to_numeric(merged[stock_col + '_y'], errors='coerce').fillna(1)
+                            amc_values = amc_values.replace(0, 1)
+                            hmos_values = (stock_values / amc_values).values
+                            valid_hmos = hmos_values[hmos_values > 0]
+                            avg_hmos = np.mean(valid_hmos) if len(valid_hmos) > 0 else 0
+
+                            if avg_hmos < 2:
+                                status = "Understock"
+                            elif avg_hmos <= 4:
+                                status = "Normal"
+                            else:
+                                status = "Overstock"
+
+                            coords = branch_coords.get(stock_col, [9.0, 38.0])
+                            map_data.append({
+                                'Branch': stock_col,
+                                'Latitude': coords[0],
+                                'Longitude': coords[1],
+                                'Average HMOS': round(avg_hmos, 2),
+                                'Status': status
+                            })
+
+                if map_data:
+                    map_df = pd.DataFrame(map_data)
+
+                    # ============================================================
+                    # ✅ FIXED: Use scatter_geo instead of scatter_mapbox
+                    #    (no Mapbox token required — works on Streamlit Cloud)
+                    # ============================================================
+                    fig = px.scatter_geo(
+                        map_df,
+                        lat='Latitude',
+                        lon='Longitude',
+                        size='Average HMOS',
+                        size_max=30,
+                        color='Status',
+                        hover_name='Branch',
+                        hover_data={'Average HMOS': True, 'Latitude': False, 'Longitude': False},
+                        color_discrete_map={
+                            'Understock': 'red',
+                            'Normal': 'green',
+                            'Overstock': 'skyblue'
+                        },
+                        title='Branch Stock Distribution Map (Average HMOS)'
+                    )
+
+                    fig.update_geos(
+                        showcountries=True,
+                        showcoastlines=True,
+                        showland=True,
+                        showlakes=False,
+                        landcolor="lightgray",
+                        countrycolor="white",
+                        coastlinecolor="white",
+                        fitbounds="locations",   # auto-zoom to Ethiopia
+                        projection_type="natural earth"
+                    )
+
+                    fig.update_layout(
+                        height=600,
+                        margin=dict(l=0, r=0, t=50, b=0),
+                        legend=dict(
+                            orientation="h",
+                            yanchor="bottom",
+                            y=1.02,
+                            xanchor="right",
+                            x=1
+                        )
+                    )
+
+                    st.plotly_chart(fig, use_container_width=True)
+
+                    # Summary table below the map
+                    st.markdown("### 📋 Branch Summary")
+                    summary_display = map_df[['Branch', 'Average HMOS', 'Status']].copy()
+                    summary_display = summary_display.sort_values('Average HMOS', ascending=False)
+                    st.dataframe(
+                        summary_display,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            'Branch': st.column_config.TextColumn('Branch', width='medium'),
+                            'Average HMOS': st.column_config.NumberColumn('Average HMOS', format='%.2f', width='small'),
+                            'Status': st.column_config.TextColumn('Status', width='small')
+                        }
+                    )
+
+                    # Quick stats
+                    col_m1, col_m2, col_m3 = st.columns(3)
+                    with col_m1:
+                        understock_count = len(map_df[map_df['Status'] == 'Understock'])
+                        st.metric("🔴 Understock Branches", understock_count)
+                    with col_m2:
+                        normal_count = len(map_df[map_df['Status'] == 'Normal'])
+                        st.metric("🟢 Normal Branches", normal_count)
+                    with col_m3:
+                        overstock_count = len(map_df[map_df['Status'] == 'Overstock'])
+                        st.metric("🔵 Overstock Branches", overstock_count)
+
+                    # Download button
+                    st.download_button(
+                        label="📥 Download Regional Map Data (Excel)",
+                        data=map_df.pipe(_xl),
+                        file_name=f"regional_map_{datetime.now().strftime('%Y%m%d')}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True
+                    )
+                else:
+                    st.info("Map data not available. Please ensure branch stock and AMC data are loaded.")
+            else:
+                st.info("Branch AMC data not available for map")
+    # ========== TAB 9: Report Scheduling ==========
+    with aa_tab9:
+        if _tab_open(aa_tab9):
+            st.markdown("<h3 style='font-size: 24px; font-weight: bold;'>Automated Report Scheduling</h3>", unsafe_allow_html=True)
+            st.info("Configure automated reports to be sent via email on a schedule")
+
+            col1, col2 = st.columns(2)
+            with col1:
+                report_type = st.selectbox("Report Type", ["Weekly Summary", "Monthly Full Report", "Quarterly Trend Analysis"])
+                schedule_day = st.selectbox("Schedule Day", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"])
+            with col2:
+                recipient_email = st.text_input("Recipient Email", value=st.session_state['user']['email'])
+                schedule_time = st.time_input("Schedule Time", value=datetime.now().replace(hour=8, minute=0))
+
+            st.markdown("### Report Content Options")
+            include_sections = st.multiselect("Include Sections", 
+                                              ["Stock Status", "KPIs & Analytics", "Decision Briefs", 
+                                               "Branch Rankings", "Redistribution Recommendations", "Expiry Alerts"],
+                                              default=["Stock Status", "KPIs & Analytics"])
+
+            if st.button("📅 Schedule Report", use_container_width=True, type="primary"):
+                st.success(f"✅ Report scheduled! {report_type} will be sent to {recipient_email} every {schedule_day} at {schedule_time.strftime('%H:%M')}")
+                st.info("📧 In production, this would connect to a cron job / scheduler to automatically generate and email reports")
+
+                st.markdown("### 📄 Report Preview")
+                preview_df = df_filtered.head(10)[['Material Description', 'NMOS', 'Stock Status', 'Risk Type']].copy()
+                st.dataframe(preview_df, use_container_width=True)
+                st.download_button("📥 Download Sample Report", preview_df.pipe(_xl), f"{report_type.replace(' ', '_')}_sample.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+            st.markdown("---")
+            st.markdown("### 📧 Email Configuration (Admin Only)")
+            if st.session_state['user']['role'] == 'admin':
+                smtp_server = st.text_input("SMTP Server", placeholder="smtp.gmail.com")
+                smtp_port = st.number_input("SMTP Port", value=587)
+                sender_email = st.text_input("Sender Email")
+                sender_password = st.text_input("Sender Password", type="password")
+                if st.button("💾 Save Email Settings"):
+                    st.success("Email settings saved (simulated)")
+            else:
+                st.info("Contact administrator to configure email settings")
+
 # Download Filtered Data
 # ---------------------------------------------------
-if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns and page != "Advanced Analytics" and page != "Executive Summary":
+if not display_df_filtered.empty and 'Material Description' in display_df_filtered.columns and page in ("Dashboard", "Stock Status Report", "Inbound", "Outbound"):
     st.divider()
     st.download_button(label="📥 Download Full Data (Excel)", data=display_df_filtered.pipe(_xl), 
                       file_name=f"full_stock_dashboard_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx", 
