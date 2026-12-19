@@ -3803,25 +3803,13 @@ if _filters_visible:
         div.st-key-sel_panel {
             background: linear-gradient(180deg, #f4f9fd 0%, #eaf3fa 100%);
             border: 1px solid #c5dcee; border-radius: 14px;
-            padding: 0 0 12px 0; margin: 4px 0 16px 0; overflow: hidden;
+            padding: 12px 0 8px 0; margin: -0.7rem 0 10px 0; overflow: hidden;
             box-shadow: 0 4px 16px rgba(26, 82, 118, 0.12);
         }
         div.st-key-sel_panel > div[data-testid="stVerticalBlock"] { gap: 0.4rem; }
         div.st-key-sel_panel div[data-testid="stHorizontalBlock"] { padding: 0 16px; gap: 14px; }
         div.st-key-sel_panel label p { font-weight: 700 !important; color: #1a5276 !important; font-size: 14px !important; }
-        .sel-banner {
-            display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-            width: 100%; box-sizing: border-box; padding: 14px 24px; margin: 0 0 6px 0;
-            background: linear-gradient(90deg, #11998e 0%, #1a5276 55%, #2e86c1 100%); color: #fff;
-        }
-        .sel-banner .sel-title { font-size: 22px; font-weight: 800; letter-spacing: 1.5px;
-            font-family: 'Times New Roman', Times, serif; text-transform: uppercase; }
-        .sel-banner .sel-sub { font-size: 13px; opacity: .92; }
         </style>
-        <div class="sel-banner">
-            <span class="sel-title">🎯 Selection</span>
-            <span class="sel-sub">Programs · Material Description · Stock Status · Risk Type · Display Settings</span>
-        </div>
         """, unsafe_allow_html=True)
         _fc = list(st.columns([2.2, 2.2, 1.6, 1.8, 1.6]))   # 0 programs, 1 material, 2 status, 3 risk, 4 display
     with _fc[4]:
@@ -4478,8 +4466,7 @@ section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 0.35rem;
 </style>
 """, unsafe_allow_html=True)
 
-_SB.markdown("---")
-_SB.markdown("#### Navigation")
+_SB.markdown("<h4 style='margin:0;padding:0'>Navigation</h4>", unsafe_allow_html=True)
 for _pg, _subs in NAV_TREE.items():
     _active = (st.session_state.nav_page == _pg)
     _open = _pg in st.session_state.nav_expanded
@@ -5354,7 +5341,7 @@ else:
             background: linear-gradient(135deg, #1a5276 0%, #2e86c1 50%, #1a5276 100%);
             padding: 20px 30px;
             border-radius: 12px;
-            margin-bottom: 20px;
+            margin-bottom: 0;
             color: white;
             box-shadow: 0 4px 20px rgba(26, 82, 118, 0.3);
             border: 2px solid rgba(255,255,255,0.1);
