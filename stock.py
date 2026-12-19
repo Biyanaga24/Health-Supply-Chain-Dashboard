@@ -5377,11 +5377,14 @@ else:
     elif page == "Stock Status Report":
         tab1 = st.container()
     elif page == "Inbound":
-        _apply_nav_target("Inbound", 5, "tabs")
-        tab3, tab6, tab7, aa_tab5, aa_tab9 = _tabs_for("Inbound")
+        # No tab row in the main panel: the sidebar chooses the section
+        _sl = [_NO_TAB] * 5
+        _sl[min(int(st.session_state.nav_sub.get("Inbound", 0)), 4)] = st.container()
+        tab3, tab6, tab7, aa_tab5, aa_tab9 = _sl
     else:
-        _apply_nav_target("Outbound", 5, "tabs")
-        tab4, aa_tab2, aa_tab4, aa_tab1, aa_tab6 = _tabs_for("Outbound")
+        _sl = [_NO_TAB] * 5
+        _sl[min(int(st.session_state.nav_sub.get("Outbound", 0)), 4)] = st.container()
+        tab4, aa_tab2, aa_tab4, aa_tab1, aa_tab6 = _sl
 
 
 # ---------------------------------------------------
