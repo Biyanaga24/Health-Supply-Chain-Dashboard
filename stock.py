@@ -4471,6 +4471,10 @@ if 'Material Description' in df.columns:
     if modality_filter != "All" and 'AMC' in df_filtered.columns:
         _has_amc = pd.to_numeric(df_filtered['AMC'], errors='coerce').fillna(0) > 0
         _keep = _has_amc if modality_filter == "Reportable" else ~_has_amc
+        # Subcategory heading rows are not materials, so never count them (any program selection)
+        _headers = {" ".join(x.split()).casefold() for h in PROGRAM_HIERARCHY.values() for x in h["subcategories"]}
+        _names = df_filtered['Material Description'].astype(str).map(lambda x: " ".join(x.split()).casefold())
+        _keep &= ~_names.isin(_headers)
         df_filtered = df_filtered[_keep]
         display_df_filtered = display_df_filtered[_keep]
 
