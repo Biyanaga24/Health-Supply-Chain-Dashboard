@@ -3952,8 +3952,8 @@ if _filters_visible:
         div.st-key-sel_panel label p { font-weight: 700 !important; color: #1a5276 !important; font-size: 14px !important; }
         </style>
         """, unsafe_allow_html=True)
-        _fc = list(st.columns([2.2, 2.2, 1.6, 1.8, 1.6]))   # 0 programs, 1 material, 2 status, 3 risk, 4 display
-    with _fc[4]:
+        _fc = list(st.columns([2.2, 2.2, 1.6, 1.8, 1.5, 1.6]))   # 0 programs, 1 material, 2 status, 3 risk, 4 modality, 5 display
+    with _fc[5]:
         _vm_opts = ["Table View", "Card View", "📱 Mobile View"]
         _vm_idx = {"table": 0, "card": 1, "mobile": 2}.get(st.session_state.view_mode, 0)
         view_mode = st.selectbox("🎨 Display Settings", _vm_opts, index=_vm_idx)
@@ -4405,6 +4405,11 @@ if 'Material Description' in df.columns:
     st.session_state["flt_material"] = [m for m in st.session_state.get("flt_material", []) if m in materials]
     st.session_state["flt_status"] = [x for x in st.session_state.get("flt_status", []) if x in statuses]
 
+    # Dist.Modality: Reportable = material has AMC; Non-Reportable = no AMC
+    modality_options = ["All", "Reportable", "Non-Reportable"]
+    _modality_saved = st.session_state.get("flt_modality", "All")
+    st.session_state["flt_modality"] = _modality_saved if _modality_saved in modality_options else "All"
+
     if _filters_visible:
         with _fc[1]:
             material_filter = st.multiselect("Material Description", materials, key="flt_material")
@@ -4412,11 +4417,14 @@ if 'Material Description' in df.columns:
             status_filter = st.multiselect("Stock Status", statuses, key="flt_status")
         with _fc[3]:
             risk_type_filter = st.multiselect("Risk Type", risk_type_options, default=_risk_default)
+        with _fc[4]:
+            modality_filter = st.selectbox("Dist.Modality", modality_options, key="flt_modality")
         st.session_state.risk_type_filter = risk_type_filter
     else:
         material_filter = st.session_state["flt_material"]
         status_filter = st.session_state["flt_status"]
         risk_type_filter = _risk_default
+        modality_filter = st.session_state["flt_modality"]
 
     df_filtered = df.copy()
     display_df_filtered = display_df.copy()
@@ -4459,6 +4467,13 @@ if 'Material Description' in df.columns:
         df_filtered = df_filtered[df_filtered['Risk Type'].isin(risk_type_filter)]
         display_df_filtered = display_df_filtered[display_df_filtered['Risk Type'].isin(risk_type_filter)]
 
+    # ========== APPLY DIST.MODALITY FILTER ==========
+    if modality_filter != "All" and 'AMC' in df_filtered.columns:
+        _has_amc = pd.to_numeric(df_filtered['AMC'], errors='coerce').fillna(0) > 0
+        _keep = _has_amc if modality_filter == "Reportable" else ~_has_amc
+        df_filtered = df_filtered[_keep]
+        display_df_filtered = display_df_filtered[_keep]
+
     # ========== OPTIONAL: SHOW ACTIVE FILTERS SUMMARY ==========
     active_filters = []
     if risk_type_filter and "All" not in risk_type_filter:
@@ -4467,6 +4482,8 @@ if 'Material Description' in df.columns:
         active_filters.append(f"Status: {', '.join(status_filter)}")
     if material_filter and "All" not in material_filter:
         active_filters.append(f"Materials: {len(material_filter)} selected")
+    if modality_filter != "All":
+        active_filters.append(f"Dist.Modality: {modality_filter}")
     if not show_all_programs and selected_programs_list:
         active_filters.append(f"Programs: {len(selected_programs_list)} selected")
 
@@ -6348,7 +6365,7 @@ with tab1:
             st.markdown("<h4 style='font-size: 20px; font-weight: bold; font-family: Times New Roman;'>📥 Download Report</h4>", unsafe_allow_html=True)
 
             _rep_sig = (tuple(selected_programs_list), bool(show_all_programs), subcategory_filter,
-                        tuple(material_filter or ()), tuple(status_filter or ()), tuple(risk_type_filter or ()),
+                        tuple(material_filter or ()), tuple(status_filter or ()), tuple(risk_type_filter or ()), modality_filter,
                         len(df_filtered), st.session_state.get("data_timestamp"))
             st.caption("The Excel report is built on demand so searching and switching sections stay fast.")
             if st.button("⚙️ Prepare Excel report", key="prep_report_btn", use_container_width=True):
