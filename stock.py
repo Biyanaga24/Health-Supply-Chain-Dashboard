@@ -655,6 +655,132 @@ def _xl(df, sheet_name="Data"):
 
 
 # ---------------------------------------------------
+# Clickable Quick Summary sheet for the Excel report
+# ---------------------------------------------------
+_XL_STATUS_COLORS = {
+    "Stock Out": ("E74C3C", "FFFFFF"), "Understock": ("F1C40F", "000000"),
+    "Normal Stock": ("27AE60", "FFFFFF"), "Overstock": ("5DADE2", "000000"),
+}
+
+
+def _add_status_summary(wb, data, program_label, program_order, sheets):
+    """First sheet: clickable status counts. Each one jumps to a sheet listing its materials."""
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.worksheet.hyperlink import Hyperlink
+
+    thin = Side(border_style="thin", color="B8C6D6")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    wrap = Alignment(vertical="top", wrap_text=True)
+
+    def style(cell, bg=None, fg="1F2A38", bold=False, size=12, underline=None, align=wrap):
+        cell.font = Font(name="Times New Roman", size=size, bold=bold, color=fg, underline=underline)
+        if bg:
+            cell.fill = PatternFill("solid", fgColor=bg)
+        cell.alignment = align
+        cell.border = border
+
+    def link(cell, sheet_title):
+        target = sheet_title.replace("'", "''")
+        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{target}'!A1")
+
+    # Which program each material belongs to, in the same order as the Program(s) selection
+    where = {}
+    for rank, prog in enumerate(program_order):
+        pdf = (sheets or {}).get(prog)
+        if pdf is None or 'Material Description' not in pdf.columns:
+            continue
+        for pos, mat in enumerate(pdf['Material Description'].astype(str).str.strip()):
+            where.setdefault(mat, (rank, pos, prog))
+    keys = data['Material Description'].astype(str).str.strip()
+    data = data.assign(Program=[where.get(m, (0, 0, ""))[2] for m in keys])
+    order = sorted(range(len(data)), key=lambda i: where.get(keys.iloc[i], (10_000, 10_000_000))[:2])
+    data = data.iloc[order]
+
+    status = data['Stock Status'].fillna('')
+    risk = data['Risk Type'].fillna('')
+    so, rs = status == 'Stock Out', risk == 'Risk of Stock out'
+    ex = risk.isin(['Expiry Risk', 'Critical Risk'])
+    groups = [("📊 Stock Status", [(name, status == name, colors[0], colors[1])
+                                  for name, colors in _XL_STATUS_COLORS.items()])]
+    no_status = status == ''
+    if no_status.any():
+        groups[0][1].append(("No Status", no_status, "BFC9CA", "000000"))
+    groups.append(("⚠️ Items with Problems", [
+        # same sum as the dashboard card (an item with two problems counts twice)
+        ("Items with Problems", None, "9B59B6", "FFFFFF"),
+        ("Stock Out Items", so, "E74C3C", "FFFFFF"),
+        ("At Risk of Stock Out", rs, "F39C12", "000000"),
+        ("At Risk of Expiry", ex, "E67E22", "000000"),
+    ]))
+
+    summary = wb.create_sheet("Summary", 0)
+    summary.column_dimensions['A'].width = 34
+    summary.column_dimensions['B'].width = 14
+    summary.column_dimensions['C'].width = 22
+    summary.merge_cells("A1:C1")
+    summary["A1"] = f"📊 {program_label} Quick Summary  |  📦 Total Items: {len(data)}"
+    style(summary["A1"], "1A5276", "FFFFFF", True, 14)
+    summary.row_dimensions[1].height = 42
+
+    columns = [c for c in ['Material Description', 'Program', 'Head Office', 'Hubs', 'NSOH', 'AMC', 'NMOS',
+                           'TMOS', 'Stock Status', 'Risk Type', 'Expiry', 'Status'] if c in data.columns]
+    widths = {'Material Description': 45, 'Program': 24, 'Expiry': 48, 'Status': 50,
+              'Stock Status': 16, 'Risk Type': 20}
+
+    row = 3
+    for heading, items in groups:
+        for col, text in enumerate([heading, "Items", "Open list"], start=1):
+            style(summary.cell(row=row, column=col, value=text), "2E75B6", "FFFFFF", True)
+        row += 1
+        for name, mask, bg, fg in items:
+            if mask is None:      # "Items with Problems": every item that has at least one problem
+                count = int(so.sum() + rs.sum() + ex.sum())
+                mask = so | rs | ex
+            else:
+                count = int(mask.sum())
+            part = data[mask]
+
+            ws = wb.create_sheet(name)
+            back = ws.cell(row=1, column=1, value="⬅ Back to Summary")
+            style(back, fg="1A5276", bold=True, underline="single")
+            link(back, summary.title)
+            style(ws.cell(row=2, column=1, value=f"{name}: {len(part)} material(s)"), bg, fg, True, 13)
+            for c_idx, col in enumerate(columns, start=1):
+                style(ws.cell(row=3, column=c_idx, value=col), "1A5276", "FFFFFF", True)
+                ws.column_dimensions[get_column_letter(c_idx)].width = widths.get(col, 13)
+            for r_idx, values in enumerate(part[columns].itertuples(index=False, name=None), start=4):
+                for c_idx, (col, val) in enumerate(zip(columns, values), start=1):
+                    cell = ws.cell(row=r_idx, column=c_idx)
+                    if pd.notna(val):
+                        if isinstance(val, str):
+                            cell.value = _XL_ILLEGAL.sub("", val)
+                            cell.data_type = "s"
+                        else:
+                            cell.value = float(val)
+                            cell.number_format = "#,##0.00" if col in ('NMOS', 'TMOS') else "#,##0"
+                    style(cell)
+                    if col == 'Stock Status' and val in _XL_STATUS_COLORS:
+                        style(cell, *_XL_STATUS_COLORS[val])
+            ws.freeze_panes = "B4"
+            ws.auto_filter.ref = f"A3:{get_column_letter(len(columns))}{max(3, 3 + len(part))}"
+
+            for col, value in enumerate([name, count, "Click to view ➜"], start=1):
+                cell = summary.cell(row=row, column=col, value=value)
+                if col == 1:
+                    style(cell, bg, fg, True, underline="single")
+                else:
+                    style(cell, fg="1A5276", bold=col == 2, underline="single")
+                link(cell, ws.title)
+            summary.row_dimensions[row].height = 22
+            row += 1
+        row += 1
+
+    wb.active = 0
+    for sheet in wb.worksheets:
+        sheet.sheet_view.tabSelected = sheet is summary
+
+
+# ---------------------------------------------------
 # Supabase Configuration - Using Streamlit Secrets
 # ---------------------------------------------------
 @st.cache_resource
@@ -6245,7 +6371,7 @@ with tab1:
 
                     all_columns = list(df_filtered.columns)
 
-                    columns_to_exclude = ['Stock Status', 'Risk of Stock', 'Hubs%', 'Head Office%',
+                    columns_to_exclude = ['Risk of Stock', 'Hubs%', 'Head Office%',
                                           'Distr. Gap', 'CV (%)', 'CV Category', 'Has Expiry Risk',
                                           'Expiry Risk Details', 'Assigned Subcategory', 'Risk Type', 'DOS',
                                           'GF_MOS', 'GF_Qty']
@@ -6271,7 +6397,11 @@ with tab1:
                             if col not in columns_to_exclude:
                                 report_columns.append(col)
 
-                    report_columns = [c for c in dict.fromkeys(report_columns) if c not in ('GF_MOS', 'GF_Qty')]
+                    report_columns = [c for c in dict.fromkeys(report_columns)
+                                      if c not in ('GF_MOS', 'GF_Qty', 'Stock Status')]
+                    if 'Stock Status' in df_filtered.columns:
+                        _after = report_columns.index('NMOS') + 1 if 'NMOS' in report_columns else 1
+                        report_columns.insert(_after, 'Stock Status')
                     if 'Material Description' in report_columns:
                         report_columns.remove('Material Description')
                         report_columns.insert(0, 'Material Description')
@@ -6279,7 +6409,7 @@ with tab1:
                     # ------------------------------------------------------------------
                     # 2) Column classification
                     # ------------------------------------------------------------------
-                    TEXT_COLUMNS  = {'Material Description', 'Status', 'Expiry'}
+                    TEXT_COLUMNS  = {'Material Description', 'Status', 'Expiry', 'Stock Status'}
                     PO_COLUMNS    = {'GIT_PO', 'LC_PO', 'WB_PO', 'TMD_PO'}
                     FLOAT_COLUMNS = {'NMOS', 'GIT_MOS', 'LC_MOS', 'WB_MOS', 'TMD_MOS', 'TMOS', 'GF_MOS'}
 
@@ -6747,6 +6877,10 @@ with tab1:
                                                 cell.border = BORDER
                                                 if band_fill:
                                                     cell.fill = band_fill
+                                                if col_name == 'Stock Status' and val in _XL_STATUS_COLORS:
+                                                    _bg, _fg = _XL_STATUS_COLORS[val]
+                                                    cell.fill = PatternFill("solid", fgColor=_bg)
+                                                    cell.font = Font(name="Times New Roman", size=12, bold=True, color=_fg)
 
                                             # Force Material Description's own wrap height
                                             if md_col_letter is not None:
@@ -6803,17 +6937,24 @@ with tab1:
                                         if col_name in BRANCH_COLUMNS:
                                             ws.column_dimensions[letter].hidden = True
 
+                                # ---------- Clickable Quick Summary (first sheet) ----------
+                                _add_status_summary(
+                                    writer.book, df_filtered, program_display,
+                                    [p for p in program_list if p != "All"] if show_all_programs
+                                    else list(selected_programs_list),
+                                    google_sheets)
+
                             output.seek(0)
 
                             # ------------------------------------------------------------------
                             # 8) Download button
                             # ------------------------------------------------------------------
-                            n_sheets = len(sheets_to_write)
+                            n_sheets = len(writer.book.sheetnames)
 
                             st.session_state["_rep_cache"] = {
                                 "sig": _rep_sig, "bytes": output.getvalue(), "name": file_name,
                                 "label": f"📊 Download {program_display} Monthly National and Pipeline Stock Status Report (Excel)",
-                                "caption": f"Report includes columns from Material Description to TMOS ({len(report_columns)} columns) — {n_sheets} sheet(s), fully formatted with colorful headings, subcategory separators, frozen header, autofilter, wrapped text, stacked PO numbers, hidden branch columns and banded rows."
+                                "caption": f"Starts with a clickable Summary sheet. Program sheets run from Material Description to TMOS ({len(report_columns)} columns) — {n_sheets} sheet(s), fully formatted with colorful headings, subcategory separators, frozen header, autofilter, wrapped text, stacked PO numbers, hidden branch columns and banded rows."
                             }
 
                         except Exception as excel_error:
